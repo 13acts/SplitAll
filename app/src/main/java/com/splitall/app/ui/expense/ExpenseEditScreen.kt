@@ -1,0 +1,513 @@
+package com.splitall.app.ui.expense
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.splitall.app.R
+import com.splitall.app.SplitAllApp
+import com.splitall.app.data.model.ExpenseCategory
+import com.splitall.app.data.model.SplitMethod
+import com.splitall.app.engine.Money
+import com.splitall.app.engine.SplitSpec
+import com.splitall.app.ui.ViewModelFactory
+import com.splitall.app.ui.components.MemberAvatar
+import com.splitall.app.ui.components.currencySymbol
+import com.splitall.app.ui.components.icon
+import com.splitall.app.ui.components.label
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM yyyy")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExpenseEditScreen(
+    groupId: Long,
+    expenseId: Long,
+    onDone: () -> Unit,
+) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as SplitAllApp
+    val viewModel: ExpenseEditViewModel = viewModel(
+        key = "expense_${groupId}_$expenseId",
+        factory = ViewModelFactory {
+            ExpenseEditViewModel(
+                groupId = groupId,
+                expenseId = expenseId,
+                groupRepository = app.container.groupRepository,
+                expenseRepository = app.container.expenseRepository,
+            )
+        },
+    )
+    val state by viewModel.state.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.saved) { if (state.saved) onDone() }
+    LaunchedEffect(state.deleted) { if (state.deleted) onDone() }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        stringResource(
+                            if (state.isEdit) R.string.expense_edit_title else R.string.expense_new_title,
+                        ),
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onDone) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+                actions = {
+                    if (state.isEdit) {
+                        IconButton(onClick = { showDeleteDialog = true }) {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = stringResource(R.string.action_delete),
+                            )
+                        }
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            if (state.loading) {
+                Spacer(Modifier.height(32.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                }
+                return@Column
+            }
+
+            // ---- Amount ----
+            OutlinedTextField(
+                value = state.amountText,
+                onValueChange = viewModel::setAmountText,
+                label = { Text(stringResource(R.string.amount_label)) },
+                placeholder = { Text(stringResource(R.string.amount_hint)) },
+                prefix = { Text(currencySymbol(state.groupCurrency) + " ") },
+                isError = state.amountText.isNotEmpty() && state.amountMinor == null,
+                supportingText = {
+                    if (state.amountText.isNotEmpty() && state.amountMinor == null) {
+                        Text(stringResource(R.string.error_amount))
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                textStyle = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+
+            // ---- Description ----
+            OutlinedTextField(
+                value = state.description,
+                onValueChange = viewModel::setDescription,
+                label = { Text(stringResource(R.string.description_label)) },
+                placeholder = { Text(stringResource(R.string.description_placeholder)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+
+            // ---- Date ----
+            var datePickerOpen by remember { mutableStateOf(false) }
+            OutlinedTextField(
+                value = LocalDate.ofEpochDay(state.dateEpochDay).format(DATE_FORMAT),
+                onValueChange = {},
+                readOnly = true,
+                label = { Text(stringResource(R.string.date_label)) },
+                trailingIcon = {
+                    IconButton(onClick = { datePickerOpen = true }) {
+                        Icon(
+                            Icons.Outlined.CalendarMonth,
+                            contentDescription = stringResource(R.string.date_label),
+                        )
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (datePickerOpen) {
+                val pickerState = rememberDatePickerState(
+                    initialSelectedDateMillis = state.dateEpochDay * 86_400_000L,
+                )
+                DatePickerDialog(
+                    onDismissRequest = { datePickerOpen = false },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                pickerState.selectedDateMillis?.let { millis ->
+                                    viewModel.setDate(Math.floorDiv(millis, 86_400_000L))
+                                }
+                                datePickerOpen = false
+                            },
+                        ) { Text(stringResource(R.string.action_ok)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { datePickerOpen = false }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    },
+                ) {
+                    DatePicker(state = pickerState)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            // ---- Category ----
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(ExpenseCategory.entries) { category ->
+                    FilterChip(
+                        selected = state.category == category,
+                        onClick = { viewModel.setCategory(category) },
+                        label = { Text(category.label()) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = category.icon(),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            // ---- Paid by ----
+            SectionTitle(stringResource(R.string.paid_by_section))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(R.string.multiple_payers),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = state.multiplePayers,
+                    onCheckedChange = viewModel::toggleMultiplePayers,
+                )
+            }
+            if (!state.multiplePayers) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(state.members, key = { it.id }) { member ->
+                        FilterChip(
+                            selected = state.singlePayerId == member.id,
+                            onClick = { viewModel.setSinglePayer(member.id) },
+                            label = { Text(member.name) },
+                        )
+                    }
+                }
+            } else {
+                state.members.forEach { member ->
+                    val text = state.payerAmounts[member.id].orEmpty()
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { viewModel.setPayerAmount(member.id, it) },
+                        label = { Text(member.name) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        leadingIcon = {
+                            MemberAvatar(
+                                name = member.name,
+                                colorArgb = member.colorArgb,
+                                size = 28.dp,
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                    )
+                }
+                val remaining = state.payerRemainingMinor
+                if (state.amountMinor != null && remaining != null && remaining != 0L) {
+                    RemainingHint(
+                        text = stringResource(
+                            R.string.remaining_amount,
+                            Money.formatMinor(Math.abs(remaining), state.groupCurrency),
+                        ),
+                        isError = true,
+                    )
+                } else if (state.amountMinor != null && !state.payersValid) {
+                    RemainingHint(text = stringResource(R.string.error_payers), isError = true)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            // ---- Split between ----
+            SectionTitle(stringResource(R.string.split_between_section))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(onClick = viewModel::selectAllParticipants) {
+                    Text(stringResource(R.string.select_all))
+                }
+                TextButton(onClick = viewModel::selectNoParticipants) {
+                    Text(stringResource(R.string.select_none))
+                }
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(state.members, key = { it.id }) { member ->
+                    FilterChip(
+                        selected = member.id in state.participants,
+                        onClick = { viewModel.toggleParticipant(member.id) },
+                        label = { Text(member.name) },
+                    )
+                }
+            }
+            if (state.participants.isEmpty()) {
+                RemainingHint(text = stringResource(R.string.error_participants), isError = true)
+            }
+            Spacer(Modifier.height(12.dp))
+
+            // ---- Split method ----
+            val methods = listOf(
+                SplitMethod.EQUAL to stringResource(R.string.split_method_equal),
+                SplitMethod.EXACT to stringResource(R.string.split_method_exact),
+                SplitMethod.SHARES to stringResource(R.string.split_method_shares),
+                SplitMethod.PERCENT to stringResource(R.string.split_method_percent),
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                methods.forEachIndexed { index, (method, label) ->
+                    SegmentedButton(
+                        selected = state.splitMethod == method,
+                        onClick = { viewModel.setSplitMethod(method) },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = methods.size),
+                    ) {
+                        Text(label)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+
+            when (state.splitMethod) {
+                SplitMethod.EQUAL -> {
+                    val amount = state.amountMinor
+                    if (amount != null && state.participants.isNotEmpty()) {
+                        val each = amount / state.participants.size
+                        Text(
+                            text = stringResource(
+                                R.string.each_pays,
+                                Money.formatMinor(each, state.groupCurrency),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                SplitMethod.EXACT -> {
+                    ParticipantValueRows(
+                        state = state,
+                        onValueChange = viewModel::setShareValue,
+                        keyboardType = KeyboardType.Decimal,
+                    )
+                    val remaining = state.exactRemainingMinor
+                    if (state.amountMinor != null && remaining != null && remaining != 0L) {
+                        RemainingHint(
+                            text = stringResource(
+                                R.string.remaining_amount,
+                                Money.formatMinor(Math.abs(remaining), state.groupCurrency),
+                            ),
+                            isError = true,
+                        )
+                    } else if (state.amountMinor != null && state.splitSpec == null && state.participants.isNotEmpty()) {
+                        RemainingHint(text = stringResource(R.string.error_exact), isError = true)
+                    }
+                }
+
+                SplitMethod.SHARES -> {
+                    ParticipantValueRows(
+                        state = state,
+                        onValueChange = viewModel::setShareValue,
+                        keyboardType = KeyboardType.Number,
+                    )
+                    if (state.splitSpec == null && state.participants.isNotEmpty()) {
+                        RemainingHint(text = stringResource(R.string.error_shares), isError = true)
+                    }
+                }
+
+                SplitMethod.PERCENT -> {
+                    ParticipantValueRows(
+                        state = state,
+                        onValueChange = viewModel::setShareValue,
+                        keyboardType = KeyboardType.Decimal,
+                    )
+                    val allocated = state.percentAllocatedBp
+                    if (allocated != null) {
+                        val allocatedText = String.format(
+                            java.util.Locale.getDefault(),
+                            "%.1f",
+                            allocated / 100.0,
+                        )
+                        RemainingHint(
+                            text = stringResource(R.string.allocated_percent, allocatedText),
+                            isError = allocated != SplitSpec.TOTAL_BP,
+                        )
+                    } else if (state.participants.isNotEmpty()) {
+                        RemainingHint(text = stringResource(R.string.error_percent), isError = true)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = viewModel::save,
+                enabled = state.canSave,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text(stringResource(R.string.expense_delete_title)) },
+            text = { Text(stringResource(R.string.expense_delete_text)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        viewModel.delete()
+                    },
+                ) { Text(stringResource(R.string.action_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+private fun RemainingHint(text: String, isError: Boolean) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(vertical = 2.dp),
+    )
+}
+
+/** Rows with a text input per participant for EXACT / SHARES / PERCENT methods. */
+@Composable
+private fun ParticipantValueRows(
+    state: ExpenseEditUiState,
+    onValueChange: (Long, String) -> Unit,
+    keyboardType: KeyboardType,
+) {
+    val members = state.members.filter { it.id in state.participants }
+    members.forEach { member ->
+        val value = state.shareValues[member.id].orEmpty()
+        OutlinedTextField(
+            value = value,
+            onValueChange = { onValueChange(member.id, it) },
+            label = { Text(member.name) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            leadingIcon = {
+                MemberAvatar(name = member.name, colorArgb = member.colorArgb, size = 28.dp)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+        )
+    }
+}

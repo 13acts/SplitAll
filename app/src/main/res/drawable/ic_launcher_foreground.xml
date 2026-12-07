@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Circle split into 4 parts: the "split the bill" motif -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,54 L54,30 A24,24 0 0 1 78,54 Z" />
+    <path
+        android:fillColor="#FFC94D"
+        android:pathData="M54,54 L78,54 A24,24 0 0 1 54,78 Z" />
+    <path
+        android:fillColor="#5FE0A8"
+        android:pathData="M54,54 L54,78 A24,24 0 0 1 30,54 Z" />
+    <path
+        android:fillColor="#FF8A80"
+        android:pathData="M54,54 L30,54 A24,24 0 0 1 54,30 Z" />
+</vector>
