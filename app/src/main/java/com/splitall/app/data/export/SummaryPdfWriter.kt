@@ -53,7 +53,7 @@ class SummaryPdfWriter {
 
         page.matrix(
             members = members,
-            rows = report.rows,
+            rows = report.rows.asReversed(),
             netByMember = report.netByMember,
             currency = currency,
         )

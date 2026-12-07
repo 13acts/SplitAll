@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -76,7 +75,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -925,7 +926,8 @@ private val MatrixByWidth = 110.dp
 private val MatrixDateWidth = 96.dp
 private val MatrixCreatedWidth = 96.dp
 private val MatrixMemberWidth = 104.dp
-private val MatrixLeadingWidth = MatrixTitleWidth + MatrixAmountWidth + MatrixByWidth
+private val MatrixLeadingWidth =
+    MatrixTitleWidth + MatrixAmountWidth + MatrixByWidth + MatrixDateWidth + MatrixCreatedWidth
 
 @Composable
 private fun SummaryTab(
@@ -952,7 +954,6 @@ private fun SummaryTab(
             )
         }
         item { SummaryMatrix(state) }
-        item { SuggestedPayments(state) }
         item { ExpenditureTable(state) }
     }
 }
@@ -1037,12 +1038,12 @@ private fun SummaryMatrix(state: GroupDetailUiState) {
             MatrixHeaderCell(stringResource(R.string.summary_date), MatrixDateWidth)
             MatrixHeaderCell(stringResource(R.string.summary_created), MatrixCreatedWidth)
             state.members.forEach { member ->
-                MatrixHeaderCell(member.name, MatrixMemberWidth)
+                MatrixHeaderCell(member.name, MatrixMemberWidth, divider = true)
             }
         }
         Box(Modifier.width(totalWidth).height(2.dp).background(gold))
 
-        state.report.rows.forEachIndexed { index, row ->
+        state.report.rows.asReversed().forEachIndexed { index, row ->
             val background = if (index % 2 == 1) zebra else Color.Transparent
             Row(
                 modifier = Modifier.background(background),
@@ -1057,7 +1058,13 @@ private fun SummaryMatrix(state: GroupDetailUiState) {
                 MatrixDateCell(row, MatrixDateWidth)
                 MatrixBodyCell(formatCreatedOn(row.createdAtMillis), MatrixCreatedWidth)
                 state.members.forEach { member ->
-                    MemberAmountCell(row.cells[member.id], MatrixMemberWidth, positive, negative)
+                    MemberAmountCell(
+                        cell = row.cells[member.id],
+                        width = MatrixMemberWidth,
+                        positive = positive,
+                        negative = negative,
+                        divider = true,
+                    )
                 }
             }
         }
@@ -1084,47 +1091,11 @@ private fun SummaryMatrix(state: GroupDetailUiState) {
                         net < 0 -> negative
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    divider = true,
                 )
             }
         }
         Box(Modifier.width(totalWidth).height(3.dp).background(gold))
-    }
-}
-
-/** Suggested settlements, kept roughly as wide as the first three columns. */
-@Composable
-private fun SuggestedPayments(state: GroupDetailUiState) {
-    val memberById = state.members.associateBy { it.id }
-    Card(
-        modifier = Modifier
-            .widthIn(max = MatrixLeadingWidth)
-            .fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.summary_suggested_payments),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (state.settlements.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.settled_up),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                state.settlements.forEach { settlement ->
-                    SettlementRow(
-                        settlement = settlement,
-                        memberById = memberById,
-                        currency = state.currency,
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -1254,16 +1225,34 @@ private fun ExpenditureCell(
 private fun percentText(share: Long, total: Long): String =
     if (total <= 0L) "0.0%" else String.format(Locale.US, "%.1f%%", share * 100.0 / total)
 
+/** Hairline at the left edge of a member column, drawn inside the cell. */
+private fun Modifier.memberColumnDivider(enabled: Boolean, color: Color): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        drawBehind {
+            drawLine(
+                color = color,
+                start = Offset(0f, 0f),
+                end = Offset(0f, size.height),
+                strokeWidth = 1.dp.toPx(),
+            )
+        }
+    }
+
 @Composable
 private fun MatrixHeaderCell(
     text: String,
     width: Dp,
     align: TextAlign = TextAlign.Start,
+    divider: Boolean = false,
 ) {
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
     Text(
         text = text,
         modifier = Modifier
             .width(width)
+            .memberColumnDivider(divider, dividerColor)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,
@@ -1281,11 +1270,14 @@ private fun MatrixBodyCell(
     align: TextAlign = TextAlign.Start,
     bold: Boolean = false,
     color: Color = Color.Unspecified,
+    divider: Boolean = false,
 ) {
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
     Text(
         text = text,
         modifier = Modifier
             .width(width)
+            .memberColumnDivider(divider, dividerColor)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         style = MaterialTheme.typography.labelSmall,
         textAlign = align,
@@ -1329,10 +1321,13 @@ private fun MemberAmountCell(
     width: Dp,
     positive: Color,
     negative: Color,
+    divider: Boolean = false,
 ) {
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
     Row(
         modifier = Modifier
             .width(width)
+            .memberColumnDivider(divider, dividerColor)
             .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

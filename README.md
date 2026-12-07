@@ -33,9 +33,9 @@ festivals, the office coffee fund — for free, forever, offline.
 - **Transfers between members** — record a payment manually or tap **Settled**
   on a suggestion (with Undo), and balances update immediately
 - **Summary tab** with a Splid-style ledger matrix: every expense and transfer
-  on its own chronological row, with paid (green) and owed (red) amounts per
-  member, a bold net footer, suggested payments, and a **total expenditure**
-  table showing each member's own share and percentage
+  on its own row (newest first), with paid (green) and owed (red) amounts per
+  member, separated member columns, a bold net footer, and a **total
+  expenditure** table showing each member's own share and percentage
 - **Amount calculator**: the amount field opens a custom bottom-sheet keypad
   (digits, `,`, `+ − × ÷`, parentheses, backspace, clear) with a live result
   preview — no system keyboard needed
