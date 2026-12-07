@@ -5,66 +5,168 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.room.withTransaction
+import com.splitall.app.data.db.ExpenseWithDetails
 import com.splitall.app.data.db.SplitAllDatabase
 import com.splitall.app.data.db.entity.ExpenseEntity
 import com.splitall.app.data.db.entity.GroupEntity
 import com.splitall.app.data.db.entity.MemberEntity
 import com.splitall.app.data.db.entity.PaymentEntity
 import com.splitall.app.data.db.entity.ShareEntity
-import com.splitall.app.engine.Money
+import com.splitall.app.data.db.entity.TransferEntity
+import com.splitall.app.data.export.SummaryPdfWriter
+import com.splitall.app.engine.ExpenseEntry
+import com.splitall.app.engine.SettlementCalculator
+import com.splitall.app.engine.SplitCalculator
+import com.splitall.app.engine.SummaryCalculator
+import com.splitall.app.engine.TransferEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-/** Builds CSV exports and JSON backups, and restores from a backup. */
+/** Builds CSV/PDF exports and JSON backups, and restores from a backup. */
 class ExportRepository(
     private val context: Context,
     private val db: SplitAllDatabase,
 ) {
 
+    private val isoDate: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+
+    private data class GroupData(
+        val group: GroupEntity,
+        val members: List<MemberEntity>,
+        val expenses: List<ExpenseWithDetails>,
+        val summary: SummaryCalculator.Summary,
+        val settlements: List<SettlementCalculator.Settlement>,
+    )
+
+    private suspend fun loadGroupData(groupId: Long): GroupData? {
+        val group = db.groupDao().getById(groupId) ?: return null
+        val members = db.memberDao().getForGroup(groupId)
+        val expenses = db.expenseDao().getWithDetailsForGroup(groupId)
+        val transfers = db.transferDao().getForGroup(groupId)
+        val entries: List<ExpenseEntry> = expenses.mapNotNull { it.toExpenseEntry() }
+        val transferEntries: List<TransferEntry> = transfers.map { it.toTransferEntry() }
+        val summary = SummaryCalculator.compute(members.map { it.id }, entries, transferEntries)
+        val balances = summary.memberLines.associate { it.memberId to it.netMinor }
+        return GroupData(
+            group = group,
+            members = members,
+            expenses = expenses,
+            summary = summary,
+            settlements = SettlementCalculator.computeSettlements(balances),
+        )
+    }
+
     // ---------- CSV export ----------
 
     suspend fun exportGroupCsv(groupId: Long): File? {
-        val group = db.groupDao().getById(groupId) ?: return null
-        val members = db.memberDao().getForGroup(groupId)
-        val memberName = members.associate { it.id to it.name }
-        val expenses = db.expenseDao().getWithDetailsForGroup(groupId)
-            .map { Triple(it.expense, it.payments, it.shares) }
-
-        val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+        val data = loadGroupData(groupId) ?: return null
+        val names = data.members.associate { it.id to it.name }
         val sb = StringBuilder()
-        sb.appendLine("Date,Description,Category,Payers,Amount,Currency,Split method,Splits")
-        for ((expense, payments, shares) in expenses) {
-            val payers = payments.joinToString("; ") { p ->
-                "${memberName[p.memberId] ?: "?"}:${Money.formatPlainMinor(p.amountMinor)}"
+
+        sb.appendLine("Date,Description,Category,Paid by,Amount,Currency,Split method,Split")
+        for (detail in data.expenses) {
+            val expense = detail.expense
+            val payers = detail.payments.joinToString("; ") { payment ->
+                "${names[payment.memberId] ?: "?"}:${csvMoney(payment.amountMinor)}"
             }
-            val splits = shares.joinToString("; ") { s ->
-                val detail = when (expense.splitMethod) {
-                    com.splitall.app.data.model.SplitMethod.EXACT -> Money.formatPlainMinor(s.exactAmountMinor)
-                    com.splitall.app.data.model.SplitMethod.SHARES -> s.weight.toString()
-                    com.splitall.app.data.model.SplitMethod.PERCENT -> (s.percentBp / 100.0).toString()
-                    com.splitall.app.data.model.SplitMethod.EQUAL -> Money.formatPlainMinor(
-                        if (shares.isEmpty()) 0 else expense.amountMinor / shares.size
-                    )
-                }
-                "${memberName[s.memberId] ?: "?"}:$detail"
+            val shares = runCatching {
+                SplitCalculator.calculate(expense.amountMinor, detail.toSplitSpec())
+            }.getOrNull().orEmpty()
+            val split = shares.entries.joinToString("; ") { (memberId, amount) ->
+                "${names[memberId] ?: "?"}:${csvMoney(amount)}"
             }
             sb.appendLine(
                 listOf(
-                    LocalDate.ofEpochDay(expense.dateEpochDay).format(dateFormatter),
+                    LocalDate.ofEpochDay(expense.dateEpochDay).format(isoDate),
                     expense.description.csv(),
                     expense.category.name.csv(),
                     payers.csv(),
-                    Money.formatPlainMinor(expense.amountMinor),
-                    group.currency,
+                    csvMoney(expense.amountMinor),
+                    data.group.currency,
                     expense.splitMethod.name.csv(),
-                    splits.csv(),
+                    split.csv(),
                 ).joinToString(",")
             )
         }
-        return writeExportFile("splitall-${sanitize(group.name)}.csv", "text/csv", sb.toString())
+
+        sb.appendLine()
+        sb.appendLine("Balances")
+        sb.appendLine("Member,Paid,Share,Settled out,Settled in,Net")
+        for (line in data.summary.memberLines) {
+            sb.appendLine(
+                listOf(
+                    (names[line.memberId] ?: "?").csv(),
+                    csvMoney(line.paidMinor),
+                    csvMoney(line.shareMinor),
+                    csvMoney(line.sentMinor),
+                    csvMoney(line.receivedMinor),
+                    csvMoney(line.netMinor),
+                ).joinToString(",")
+            )
+        }
+
+        sb.appendLine()
+        sb.appendLine("Shares matrix")
+        sb.append("Member")
+        data.summary.expenseLines.forEach { line ->
+            sb.append(",").append(line.description.ifBlank { "Expense ${line.id}" }.csv())
+        }
+        sb.appendLine()
+        for (member in data.members) {
+            sb.append(member.name.csv())
+            data.summary.expenseLines.forEach { line ->
+                sb.append(",").append(csvMoney(line.shares[member.id] ?: 0L))
+            }
+            sb.appendLine()
+        }
+
+        if (data.summary.transferLines.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("Transfers")
+            sb.appendLine("Date,From,To,Amount,Note")
+            for (line in data.summary.transferLines) {
+                sb.appendLine(
+                    listOf(
+                        LocalDate.ofEpochDay(line.dateEpochDay).format(isoDate),
+                        (names[line.fromMemberId] ?: "?").csv(),
+                        (names[line.toMemberId] ?: "?").csv(),
+                        csvMoney(line.amountMinor),
+                        line.note.csv(),
+                    ).joinToString(",")
+                )
+            }
+        }
+
+        return writeExportFile(
+            "splitall-${sanitize(data.group.name)}.csv",
+            "text/csv",
+            sb.toString(),
+        )
+    }
+
+    // ---------- PDF export ----------
+
+    suspend fun exportGroupPdf(groupId: Long): File? {
+        val data = loadGroupData(groupId) ?: return null
+        val names = data.members.associate { it.id to it.name }
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, "splitall-${sanitize(data.group.name)}-summary.pdf")
+        return try {
+            SummaryPdfWriter().write(
+                file = file,
+                groupName = data.group.name,
+                currency = data.group.currency,
+                memberNames = names,
+                summary = data.summary,
+                settlements = data.settlements,
+            )
+            file
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // ---------- JSON backup ----------
@@ -75,70 +177,86 @@ class ExportRepository(
         root.put("createdAt", System.currentTimeMillis())
 
         val groups = JSONArray()
-        db.groupDao().getAllOnce().forEach { g ->
+        db.groupDao().getAllOnce().forEach { group ->
             groups.put(
                 JSONObject()
-                    .put("id", g.id)
-                    .put("name", g.name)
-                    .put("currency", g.currency)
-                    .put("createdAt", g.createdAt)
+                    .put("id", group.id)
+                    .put("name", group.name)
+                    .put("currency", group.currency)
+                    .put("createdAt", group.createdAt)
             )
         }
         root.put("groups", groups)
 
         val members = JSONArray()
-        db.memberDao().getAllOnce().forEach { m ->
+        db.memberDao().getAllOnce().forEach { member ->
             members.put(
                 JSONObject()
-                    .put("id", m.id)
-                    .put("groupId", m.groupId)
-                    .put("name", m.name)
-                    .put("colorArgb", m.colorArgb)
+                    .put("id", member.id)
+                    .put("groupId", member.groupId)
+                    .put("name", member.name)
+                    .put("colorArgb", member.colorArgb)
             )
         }
         root.put("members", members)
 
         val expenses = JSONArray()
-        db.expenseDao().getAllOnce().forEach { e ->
+        db.expenseDao().getAllOnce().forEach { expense ->
             expenses.put(
                 JSONObject()
-                    .put("id", e.id)
-                    .put("groupId", e.groupId)
-                    .put("description", e.description)
-                    .put("amountMinor", e.amountMinor)
-                    .put("splitMethod", e.splitMethod.name)
-                    .put("category", e.category.name)
-                    .put("dateEpochDay", e.dateEpochDay)
-                    .put("createdAt", e.createdAt)
+                    .put("id", expense.id)
+                    .put("groupId", expense.groupId)
+                    .put("description", expense.description)
+                    .put("amountMinor", expense.amountMinor)
+                    .put("splitMethod", expense.splitMethod.name)
+                    .put("category", expense.category.name)
+                    .put("dateEpochDay", expense.dateEpochDay)
+                    .put("createdAt", expense.createdAt)
             )
         }
         root.put("expenses", expenses)
 
         val payments = JSONArray()
-        db.expenseDao().getAllPaymentsOnce().forEach { p ->
+        db.expenseDao().getAllPaymentsOnce().forEach { payment ->
             payments.put(
                 JSONObject()
-                    .put("id", p.id)
-                    .put("expenseId", p.expenseId)
-                    .put("memberId", p.memberId)
-                    .put("amountMinor", p.amountMinor)
+                    .put("id", payment.id)
+                    .put("expenseId", payment.expenseId)
+                    .put("memberId", payment.memberId)
+                    .put("amountMinor", payment.amountMinor)
             )
         }
         root.put("payments", payments)
 
         val shares = JSONArray()
-        db.expenseDao().getAllSharesOnce().forEach { s ->
+        db.expenseDao().getAllSharesOnce().forEach { share ->
             shares.put(
                 JSONObject()
-                    .put("id", s.id)
-                    .put("expenseId", s.expenseId)
-                    .put("memberId", s.memberId)
-                    .put("weight", s.weight)
-                    .put("exactAmountMinor", s.exactAmountMinor)
-                    .put("percentBp", s.percentBp)
+                    .put("id", share.id)
+                    .put("expenseId", share.expenseId)
+                    .put("memberId", share.memberId)
+                    .put("weight", share.weight)
+                    .put("exactAmountMinor", share.exactAmountMinor)
+                    .put("percentBp", share.percentBp)
             )
         }
         root.put("shares", shares)
+
+        val transfers = JSONArray()
+        db.transferDao().getAllOnce().forEach { transfer ->
+            transfers.put(
+                JSONObject()
+                    .put("id", transfer.id)
+                    .put("groupId", transfer.groupId)
+                    .put("fromMemberId", transfer.fromMemberId)
+                    .put("toMemberId", transfer.toMemberId)
+                    .put("amountMinor", transfer.amountMinor)
+                    .put("dateEpochDay", transfer.dateEpochDay)
+                    .put("note", transfer.note)
+                    .put("createdAt", transfer.createdAt)
+            )
+        }
+        root.put("transfers", transfers)
 
         return writeExportFile("splitall-backup.json", "application/json", root.toString(2))
     }
@@ -156,8 +274,11 @@ class ExportRepository(
             val expenses = root.optJSONArray("expenses") ?: JSONArray()
             val payments = root.optJSONArray("payments") ?: JSONArray()
             val shares = root.optJSONArray("shares") ?: JSONArray()
+            // Older backups have no transfers array: restore them as empty.
+            val transfers = root.optJSONArray("transfers") ?: JSONArray()
 
             db.withTransaction {
+                db.transferDao().clearAll()
                 db.expenseDao().clearShares()
                 db.expenseDao().clearPayments()
                 db.expenseDao().clearAll()
@@ -165,78 +286,96 @@ class ExportRepository(
                 db.groupDao().clearAll()
 
                 for (i in 0 until groups.length()) {
-                    val g = groups.getJSONObject(i)
+                    val group = groups.getJSONObject(i)
                     db.groupDao().insertAll(
                         listOf(
                             GroupEntity(
-                                id = g.getLong("id"),
-                                name = g.getString("name"),
-                                currency = g.optString("currency", "EUR"),
-                                createdAt = g.optLong("createdAt", System.currentTimeMillis()),
+                                id = group.getLong("id"),
+                                name = group.getString("name"),
+                                currency = group.optString("currency", "EUR"),
+                                createdAt = group.optLong("createdAt", System.currentTimeMillis()),
                             )
                         )
                     )
                 }
                 for (i in 0 until members.length()) {
-                    val m = members.getJSONObject(i)
+                    val member = members.getJSONObject(i)
                     db.memberDao().insertAllReplacing(
                         listOf(
                             MemberEntity(
-                                id = m.getLong("id"),
-                                groupId = m.getLong("groupId"),
-                                name = m.getString("name"),
-                                colorArgb = m.getLong("colorArgb"),
+                                id = member.getLong("id"),
+                                groupId = member.getLong("groupId"),
+                                name = member.getString("name"),
+                                colorArgb = member.getLong("colorArgb"),
                             )
                         )
                     )
                 }
                 for (i in 0 until expenses.length()) {
-                    val e = expenses.getJSONObject(i)
+                    val expense = expenses.getJSONObject(i)
                     db.expenseDao().insertAllReplacing(
                         listOf(
                             ExpenseEntity(
-                                id = e.getLong("id"),
-                                groupId = e.getLong("groupId"),
-                                description = e.optString("description", ""),
-                                amountMinor = e.getLong("amountMinor"),
-                                splitMethod = enumValueOf(e.optString("splitMethod", "EQUAL")),
-                                category = enumValueOf(e.optString("category", "OTHER")),
-                                dateEpochDay = e.getLong("dateEpochDay"),
-                                createdAt = e.optLong("createdAt", System.currentTimeMillis()),
+                                id = expense.getLong("id"),
+                                groupId = expense.getLong("groupId"),
+                                description = expense.optString("description", ""),
+                                amountMinor = expense.getLong("amountMinor"),
+                                splitMethod = enumValueOf(expense.optString("splitMethod", "EQUAL")),
+                                category = enumValueOf(expense.optString("category", "OTHER")),
+                                dateEpochDay = expense.getLong("dateEpochDay"),
+                                createdAt = expense.optLong("createdAt", System.currentTimeMillis()),
                             )
                         )
                     )
                 }
                 for (i in 0 until payments.length()) {
-                    val p = payments.getJSONObject(i)
+                    val payment = payments.getJSONObject(i)
                     db.expenseDao().insertPaymentsReplacing(
                         listOf(
                             PaymentEntity(
-                                id = p.getLong("id"),
-                                expenseId = p.getLong("expenseId"),
-                                memberId = p.getLong("memberId"),
-                                amountMinor = p.getLong("amountMinor"),
+                                id = payment.getLong("id"),
+                                expenseId = payment.getLong("expenseId"),
+                                memberId = payment.getLong("memberId"),
+                                amountMinor = payment.getLong("amountMinor"),
                             )
                         )
                     )
                 }
                 for (i in 0 until shares.length()) {
-                    val s = shares.getJSONObject(i)
+                    val share = shares.getJSONObject(i)
                     db.expenseDao().insertSharesReplacing(
                         listOf(
                             ShareEntity(
-                                id = s.getLong("id"),
-                                expenseId = s.getLong("expenseId"),
-                                memberId = s.getLong("memberId"),
-                                weight = s.optLong("weight", 1L),
-                                exactAmountMinor = s.optLong("exactAmountMinor", 0L),
-                                percentBp = s.optLong("percentBp", 0L),
+                                id = share.getLong("id"),
+                                expenseId = share.getLong("expenseId"),
+                                memberId = share.getLong("memberId"),
+                                weight = share.optLong("weight", 1L),
+                                exactAmountMinor = share.optLong("exactAmountMinor", 0L),
+                                percentBp = share.optLong("percentBp", 0L),
+                            )
+                        )
+                    )
+                }
+                for (i in 0 until transfers.length()) {
+                    val transfer = transfers.getJSONObject(i)
+                    db.transferDao().insertAllReplacing(
+                        listOf(
+                            TransferEntity(
+                                id = transfer.getLong("id"),
+                                groupId = transfer.getLong("groupId"),
+                                fromMemberId = transfer.getLong("fromMemberId"),
+                                toMemberId = transfer.getLong("toMemberId"),
+                                amountMinor = transfer.getLong("amountMinor"),
+                                dateEpochDay = transfer.getLong("dateEpochDay"),
+                                note = transfer.optString("note", ""),
+                                createdAt = transfer.optLong("createdAt", System.currentTimeMillis()),
                             )
                         )
                     )
                 }
             }
-            groups.length() + members.length() + expenses.length() + payments.length() + shares.length()
+            groups.length() + members.length() + expenses.length() +
+                payments.length() + shares.length() + transfers.length()
         } catch (_: Exception) {
             -1
         }
@@ -272,9 +411,16 @@ class ExportRepository(
             .ifEmpty { "group" }
             .take(40)
 
+    /** Locale-independent money for spreadsheets: "12.34", "-5.00". */
+    private fun csvMoney(minor: Long): String {
+        val sign = if (minor < 0) "-" else ""
+        val abs = kotlin.math.abs(minor)
+        return "$sign${abs / 100}.${(abs % 100).toString().padStart(2, '0')}"
+    }
+
     private fun String.csv(): String = "\"${replace("\"", "\"\"")}\""
 
     companion object {
-        private const val BACKUP_VERSION = 1
+        private const val BACKUP_VERSION = 2
     }
 }

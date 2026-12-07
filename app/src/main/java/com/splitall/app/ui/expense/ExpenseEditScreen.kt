@@ -1,5 +1,7 @@
 package com.splitall.app.ui.expense
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -53,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,6 +73,7 @@ import com.splitall.app.ui.components.MemberAvatar
 import com.splitall.app.ui.components.currencySymbol
 import com.splitall.app.ui.components.icon
 import com.splitall.app.ui.components.label
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -278,6 +283,10 @@ fun ExpenseEditScreen(
             } else {
                 state.members.forEach { member ->
                     val text = state.payerAmounts[member.id].orEmpty()
+                    val flash = autoFillFlash(
+                        active = state.autoFilledPayerId == member.id,
+                        tick = state.autoFillTick,
+                    )
                     OutlinedTextField(
                         value = text,
                         onValueChange = { viewModel.setPayerAmount(member.id, it) },
@@ -291,6 +300,10 @@ fun ExpenseEditScreen(
                                 size = 28.dp,
                             )
                         },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = flash,
+                            unfocusedContainerColor = flash,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp),
@@ -363,14 +376,23 @@ fun ExpenseEditScreen(
 
             when (state.splitMethod) {
                 SplitMethod.EQUAL -> {
-                    val amount = state.amountMinor
-                    if (amount != null && state.participants.isNotEmpty()) {
-                        val each = amount / state.participants.size
+                    val previews = state.previewAmounts.values
+                    if (state.amountMinor != null && previews.isNotEmpty()) {
+                        val min = previews.min()
+                        val max = previews.max()
                         Text(
-                            text = stringResource(
-                                R.string.each_pays,
-                                Money.formatMinor(each, state.groupCurrency),
-                            ),
+                            text = if (min == max) {
+                                stringResource(
+                                    R.string.each_pays,
+                                    Money.formatMinor(min, state.groupCurrency),
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.each_pays_range,
+                                    Money.formatMinor(min, state.groupCurrency),
+                                    Money.formatMinor(max, state.groupCurrency),
+                                )
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -496,6 +518,11 @@ private fun ParticipantValueRows(
     val members = state.members.filter { it.id in state.participants }
     members.forEach { member ->
         val value = state.shareValues[member.id].orEmpty()
+        val preview = state.previewAmounts[member.id]
+        val flash = autoFillFlash(
+            active = state.autoFilledShareId == member.id,
+            tick = state.autoFillTick,
+        )
         OutlinedTextField(
             value = value,
             onValueChange = { onValueChange(member.id, it) },
@@ -505,9 +532,50 @@ private fun ParticipantValueRows(
             leadingIcon = {
                 MemberAvatar(name = member.name, colorArgb = member.colorArgb, size = 28.dp)
             },
+            supportingText = if (preview != null) {
+                {
+                    Text(
+                        text = stringResource(
+                            R.string.split_preview,
+                            Money.formatMinor(preview, state.groupCurrency),
+                        ),
+                    )
+                }
+            } else {
+                null
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = flash,
+                unfocusedContainerColor = flash,
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp),
         )
     }
+}
+
+/**
+ * Briefly tints a field after it was filled automatically. The tint fades back
+ * to transparent so the user notices the value appeared, without a permanent
+ * highlight that would look like an error state.
+ */
+@Composable
+private fun autoFillFlash(active: Boolean, tick: Int): Color {
+    var flashOn by remember { mutableStateOf(false) }
+    LaunchedEffect(tick, active) {
+        if (active) {
+            flashOn = true
+            delay(650)
+            flashOn = false
+        } else {
+            flashOn = false
+        }
+    }
+    val color by animateColorAsState(
+        targetValue = if (flashOn) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = tween(350),
+        label = "autoFillFlash",
+    )
+    return color
 }

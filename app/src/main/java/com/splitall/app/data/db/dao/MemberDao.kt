@@ -44,11 +44,12 @@ interface MemberDao {
     @Query("DELETE FROM members")
     suspend fun clearAll()
 
-    /** How many payments/shares reference this member; 0 means safe to delete. */
+    /** How many payments/shares/transfers reference this member; 0 means safe to delete. */
     @Query(
         """
         SELECT (SELECT COUNT(*) FROM payments WHERE memberId = :memberId)
              + (SELECT COUNT(*) FROM shares WHERE memberId = :memberId)
+             + (SELECT COUNT(*) FROM transfers WHERE fromMemberId = :memberId OR toMemberId = :memberId)
         """
     )
     suspend fun countUsage(memberId: Long): Int

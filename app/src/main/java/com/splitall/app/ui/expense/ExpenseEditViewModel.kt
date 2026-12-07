@@ -37,6 +37,12 @@ data class ExpenseEditUiState(
     val splitMethod: SplitMethod = SplitMethod.EQUAL,
     /** memberId -> per-method value text (exact amount / shares / percent). */
     val shareValues: Map<Long, String> = emptyMap(),
+    /** Last field filled automatically, so the UI can flash it. */
+    val autoFilledShareId: Long? = null,
+    /** Last payer field filled automatically, so the UI can flash it. */
+    val autoFilledPayerId: Long? = null,
+    /** Bumped every time an auto-fill happens; drives the flash animation. */
+    val autoFillTick: Int = 0,
     val saved: Boolean = false,
     val deleted: Boolean = false,
 ) {
@@ -98,7 +104,7 @@ data class ExpenseEditUiState(
                     val basisPoints = mutableMapOf<Long, Long>()
                     for (id in participants) {
                         val text = shareValues[id].orEmpty().ifBlank { "0" }
-                        val value = parsePercentToBp(text) ?: return null
+                        val value = Money.parsePercentToBp(text) ?: return null
                         if (value < 0) return null
                         basisPoints[id] = value
                     }
@@ -145,33 +151,54 @@ data class ExpenseEditUiState(
             var sum = 0L
             for (id in participants) {
                 val text = shareValues[id].orEmpty().ifBlank { "0" }
-                sum += parsePercentToBp(text) ?: return null
+                sum += Money.parsePercentToBp(text) ?: return null
             }
             return sum
         }
-}
 
-/** Parses "33.5" / "33,5" / "34" into basis points (3350 / 3400). */
-private fun parsePercentToBp(text: String): Long? {
-    val t = text.trim().replace(" ", "")
-    if (t.isEmpty()) return null
-    val idx = maxOf(t.lastIndexOf(','), t.lastIndexOf('.'))
-    val intPart: String
-    val fracPart: String
-    if (idx == -1) {
-        intPart = t
-        fracPart = ""
-    } else {
-        intPart = t.substring(0, idx)
-        fracPart = t.substring(idx + 1)
-    }
-    if (intPart.isEmpty() && fracPart.isEmpty()) return null
-    if (intPart.any { !it.isDigit() } || fracPart.any { !it.isDigit() }) return null
-    if (fracPart.length > 2) return null
-    val whole = if (intPart.isEmpty()) 0L else intPart.toLongOrNull() ?: return null
-    if (whole > 10_000L) return null
-    val frac = if (fracPart.isEmpty()) 0L else fracPart.padEnd(2, '0').toLong()
-    return whole * 100 + frac
+    /**
+     * memberId -> money this member ends up paying for this expense, using the
+     * same largest-remainder maths as a saved split. Shown under each field so
+     * percentages and shares have a concrete amount next to them.
+     */
+    val previewAmounts: Map<Long, Long>
+        get() {
+            val amount = amountMinor ?: return emptyMap()
+            if (participants.isEmpty()) return emptyMap()
+            val ordered = members.map { it.id }.filter { it in participants }
+            if (ordered.isEmpty()) return emptyMap()
+            return when (splitMethod) {
+                SplitMethod.EQUAL -> {
+                    val shares = SplitCalculator.previewShares(amount, List(ordered.size) { 1L })
+                    ordered.zip(shares).toMap()
+                }
+
+                SplitMethod.EXACT -> buildMap {
+                    for (id in ordered) {
+                        val text = shareValues[id].orEmpty()
+                        if (text.isNotBlank()) put(id, Money.parseToMinor(text) ?: 0L)
+                    }
+                }
+
+                SplitMethod.SHARES -> {
+                    val weights = ordered.map { id ->
+                        val text = shareValues[id].orEmpty().ifBlank { "1" }
+                        text.toLongOrNull()?.coerceAtLeast(0L) ?: return emptyMap()
+                    }
+                    if (weights.sum() <= 0) return emptyMap()
+                    ordered.zip(SplitCalculator.previewShares(amount, weights)).toMap()
+                }
+
+                SplitMethod.PERCENT -> {
+                    val weights = ordered.map { id ->
+                        val text = shareValues[id].orEmpty().ifBlank { "0" }
+                        Money.parsePercentToBp(text) ?: return emptyMap()
+                    }
+                    if (weights.sum() <= 0) return emptyMap()
+                    ordered.zip(SplitCalculator.previewShares(amount, weights)).toMap()
+                }
+            }
+        }
 }
 
 class ExpenseEditViewModel(
@@ -197,7 +224,7 @@ class ExpenseEditViewModel(
                 }
                 val expense = details.expense
                 val multiplePayers = details.payments.size > 1
-                val payerAmounts = details.payments.associate { it.memberId to Money.formatPlainMinor(it.amountMinor) }
+                val payerAmounts = details.payments.associate { it.memberId to Money.formatMinorForInput(it.amountMinor) }
                 _state.update {
                     it.copy(
                         loading = false,
@@ -205,7 +232,7 @@ class ExpenseEditViewModel(
                         groupCurrency = currency,
                         members = members,
                         description = expense.description,
-                        amountText = Money.formatPlainMinor(expense.amountMinor),
+                        amountText = Money.formatMinorForInput(expense.amountMinor),
                         dateEpochDay = expense.dateEpochDay,
                         category = expense.category,
                         splitMethod = expense.splitMethod,
@@ -235,16 +262,19 @@ class ExpenseEditViewModel(
         method: SplitMethod,
         shares: List<ShareEntity>,
     ): Map<Long, String> = when (method) {
-        SplitMethod.EXACT -> shares.associate { it.memberId to Money.formatPlainMinor(it.exactAmountMinor) }
+        SplitMethod.EXACT -> shares.associate { it.memberId to Money.formatMinorForInput(it.exactAmountMinor) }
         SplitMethod.SHARES -> shares.associate { it.memberId to it.weight.toString() }
-        SplitMethod.PERCENT -> shares.associate { it.memberId to Money.formatPercent(it.percentBp) }
+        SplitMethod.PERCENT -> shares.associate { it.memberId to Money.formatPercentForInput(it.percentBp) }
         SplitMethod.EQUAL -> emptyMap()
     }
 
     fun setDescription(value: String) = _state.update { it.copy(description = value.take(80)) }
 
-    fun setAmountText(value: String) = _state.update {
-        it.copy(amountText = value.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(13))
+    fun setAmountText(value: String) = _state.update { current ->
+        current
+            .copy(amountText = value.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(13))
+            .withSplitAutoFill(editedId = null)
+            .withPayerAutoFill(editedId = null)
     }
 
     fun setDate(epochDay: Long) = _state.update { it.copy(dateEpochDay = epochDay) }
@@ -253,52 +283,70 @@ class ExpenseEditViewModel(
 
     fun setSinglePayer(memberId: Long) = _state.update { it.copy(singlePayerId = memberId) }
 
-    fun toggleMultiplePayers(enabled: Boolean) = _state.update {
-        if (enabled) {
-            it.copy(
+    fun toggleMultiplePayers(enabled: Boolean) = _state.update { current ->
+        val next = if (enabled) {
+            current.copy(
                 multiplePayers = true,
-                payerAmounts = mapOf(it.singlePayerId to it.amountText),
+                payerAmounts = mapOf(current.singlePayerId to current.amountText),
             )
         } else {
-            val bestPayer = it.parsedPayers?.maxByOrNull { entry -> entry.value }?.key
-            it.copy(
+            val bestPayer = current.parsedPayers?.maxByOrNull { entry -> entry.value }?.key
+            current.copy(
                 multiplePayers = false,
-                singlePayerId = bestPayer ?: it.singlePayerId,
+                singlePayerId = bestPayer ?: current.singlePayerId,
                 payerAmounts = emptyMap(),
+                autoFilledPayerId = null,
             )
         }
+        next.withPayerAutoFill(editedId = null)
     }
 
-    fun setPayerAmount(memberId: Long, value: String) = _state.update {
-        it.copy(
-            payerAmounts = it.payerAmounts + (memberId to value.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(13)),
-        )
+    fun setPayerAmount(memberId: Long, value: String) = _state.update { current ->
+        current
+            .copy(
+                payerAmounts = current.payerAmounts + (
+                    memberId to value.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(13)
+                    ),
+            )
+            .withPayerAutoFill(editedId = memberId)
     }
 
-    fun toggleParticipant(memberId: Long) = _state.update {
-        val next = if (memberId in it.participants) {
-            it.participants - memberId
+    fun toggleParticipant(memberId: Long) = _state.update { current ->
+        val next = if (memberId in current.participants) {
+            current.participants - memberId
         } else {
-            it.participants + memberId
+            current.participants + memberId
         }
-        it.copy(
-            participants = next,
-            shareValues = it.shareValues.toMutableMap().apply {
-                for (id in keys.toList()) {
-                    if (id !in next) remove(id)
-                }
-            },
-        )
+        current
+            .copy(
+                participants = next,
+                shareValues = current.shareValues.toMutableMap().apply {
+                    for (id in keys.toList()) {
+                        if (id !in next) remove(id)
+                    }
+                },
+            )
+            .withSplitAutoFill(editedId = null)
     }
 
-    fun selectAllParticipants() = _state.update {
-        it.copy(participants = it.members.map { m -> m.id }.toSet())
+    fun selectAllParticipants() = _state.update { current ->
+        current
+            .copy(participants = current.members.map { m -> m.id }.toSet())
+            .withSplitAutoFill(editedId = null)
     }
 
-    fun selectNoParticipants() = _state.update { it.copy(participants = emptySet()) }
+    fun selectNoParticipants() = _state.update {
+        it.copy(participants = emptySet(), autoFilledShareId = null)
+    }
 
-    fun setSplitMethod(method: SplitMethod) = _state.update {
-        if (method == it.splitMethod) it else it.copy(splitMethod = method, shareValues = defaultShareValues(method, it))
+    fun setSplitMethod(method: SplitMethod) = _state.update { current ->
+        if (method == current.splitMethod) {
+            current
+        } else {
+            current
+                .copy(splitMethod = method, shareValues = defaultShareValues(method, current))
+                .withSplitAutoFill(editedId = null)
+        }
     }
 
     private fun defaultShareValues(
@@ -315,7 +363,7 @@ class ExpenseEditViewModel(
                     amount,
                     SplitSpec.Equal(state.participants.toList()),
                 )
-                amounts.mapValues { (_, v) -> Money.formatPlainMinor(v) }
+                amounts.mapValues { (_, v) -> Money.formatMinorForInput(v) }
             }
         }
 
@@ -340,12 +388,14 @@ class ExpenseEditViewModel(
         }
     }
 
-    fun setShareValue(memberId: Long, value: String) = _state.update {
-        val filtered = when (it.splitMethod) {
+    fun setShareValue(memberId: Long, value: String) = _state.update { current ->
+        val filtered = when (current.splitMethod) {
             SplitMethod.SHARES -> value.filter { c -> c.isDigit() }.take(5)
             else -> value.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(13)
         }
-        it.copy(shareValues = it.shareValues + (memberId to filtered))
+        current
+            .copy(shareValues = current.shareValues + (memberId to filtered))
+            .withSplitAutoFill(editedId = memberId)
     }
 
     fun save() {
@@ -380,7 +430,7 @@ class ExpenseEditViewModel(
                     memberId = memberId,
                     weight = current.shareValues[memberId]?.toLongOrNull() ?: 1L,
                     exactAmountMinor = Money.parseToMinor(current.shareValues[memberId].orEmpty()) ?: 0L,
-                    percentBp = parsePercentToBp(current.shareValues[memberId].orEmpty()) ?: 0L,
+                    percentBp = Money.parsePercentToBp(current.shareValues[memberId].orEmpty()) ?: 0L,
                 )
             }
             expenseRepository.saveExpense(expense, payments, shares)

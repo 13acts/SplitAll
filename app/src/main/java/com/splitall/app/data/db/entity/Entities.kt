@@ -95,6 +95,47 @@ data class PaymentEntity(
  * - PERCENT: [percentBp] (100% = 10000)
  * - EQUAL: none (participation itself is enough)
  */
+/**
+ * A direct payment between two members, recorded when a debt is settled
+ * (or when someone pays another member back outside of an expense).
+ * It is not an expense: it moves money between balances without changing
+ * how much was spent.
+ */
+@Entity(
+    tableName = "transfers",
+    foreignKeys = [
+        ForeignKey(
+            entity = GroupEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["groupId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = MemberEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["fromMemberId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = MemberEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["toMemberId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("groupId"), Index("fromMemberId"), Index("toMemberId")],
+)
+data class TransferEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val groupId: Long,
+    val fromMemberId: Long,
+    val toMemberId: Long,
+    val amountMinor: Long,
+    val dateEpochDay: Long,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
 @Entity(
     tableName = "shares",
     foreignKeys = [

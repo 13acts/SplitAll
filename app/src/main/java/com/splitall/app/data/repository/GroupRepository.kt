@@ -70,7 +70,26 @@ class GroupRepository(private val db: SplitAllDatabase) {
 
     suspend fun deleteGroup(groupId: Long) = db.groupDao().deleteById(groupId)
 
-    /** True if the member is referenced by payments or shares. */
+    /** Adds one member with the next avatar color. Returns the new member id. */
+    suspend fun addMember(groupId: Long, name: String): Long {
+        val count = db.memberDao().getForGroup(groupId).size
+        return db.memberDao().insert(
+            MemberEntity(
+                groupId = groupId,
+                name = name.trim(),
+                colorArgb = AvatarColors.pick(count),
+            )
+        )
+    }
+
+    suspend fun renameMember(memberId: Long, name: String) {
+        val member = db.memberDao().getById(memberId) ?: return
+        db.memberDao().update(member.copy(name = name.trim()))
+    }
+
+    suspend fun deleteMember(memberId: Long) = db.memberDao().deleteById(memberId)
+
+    /** True if the member is referenced by payments, shares or transfers. */
     suspend fun isMemberInUse(memberId: Long): Boolean =
         db.memberDao().countUsage(memberId) > 0
 }

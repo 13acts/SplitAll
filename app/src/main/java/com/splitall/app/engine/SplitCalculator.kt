@@ -48,6 +48,19 @@ object SplitCalculator {
     }
 
     /**
+     * Public preview of a weighted split, used by the editor to show the
+     * resulting amount under each field. Same maths as a real split, so the
+     * preview always matches what gets saved.
+     */
+    fun previewShares(totalMinor: Long, weights: List<Long>): List<Long> {
+        require(totalMinor > 0) { "total must be positive" }
+        require(weights.isNotEmpty()) { "need at least one weight" }
+        require(weights.all { it >= 0 }) { "weights must not be negative" }
+        require(weights.sum() > 0) { "weights must sum to something positive" }
+        return distributeByWeights(totalMinor, weights)
+    }
+
+    /**
      * Distributes [totalMinor] proportionally to [weights] using the largest
      * remainder method. Returns amounts in the order of [weights]; the sum of
      * the result is always exactly [totalMinor].
