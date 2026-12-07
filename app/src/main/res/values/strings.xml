@@ -58,14 +58,6 @@
     <string name="expense_details_split">Split</string>
     <string name="action_undo">Undo</string>
 
-    <!-- Members screen -->
-    <string name="members_manage">Manage members</string>
-    <string name="member_name_label">Name</string>
-    <string name="member_add_title">Add member</string>
-    <string name="member_rename_title">Rename member</string>
-    <string name="member_delete_title">Delete member?</string>
-    <string name="member_delete_text">Remove %s from this group?</string>
-
     <!-- Settle up / transfers -->
     <string name="settle_action">Settled</string>
     <string name="settle_all">Settle all</string>

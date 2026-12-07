@@ -40,7 +40,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -125,7 +124,6 @@ fun GroupDetailScreen(
     onEditGroup: () -> Unit,
     onAddExpense: () -> Unit,
     onEditExpense: (Long) -> Unit,
-    onOpenMembers: () -> Unit,
     onBack: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as SplitAllApp
@@ -200,12 +198,6 @@ fun GroupDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenMembers) {
-                        Icon(
-                            Icons.Outlined.Groups,
-                            contentDescription = stringResource(R.string.members_manage),
-                        )
-                    }
                     IconButton(
                         onClick = {
                             scope.launch {

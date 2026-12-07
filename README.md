@@ -18,7 +18,7 @@ festivals, the office coffee fund — for free, forever, offline.
 ## Features
 
 - **Unlimited groups** — trips, flatmates, dinners, events, no limits
-- Members with colored avatars, managed from a dedicated **Members** screen
+- Members with colored avatars, managed from the group editor
 - Expenses with **single or multiple payers**
 - Split methods: **Equal · Exact amounts · Shares · Percent**
 - **Live money previews** under exact, share and percent fields, so you see the
@@ -67,7 +67,7 @@ app/src/main/java/com/splitall/app/
 ├── engine/       # Pure money math: parsing, split, balances, summary (JVM-tested)
 ├── data/         # Room entities, DAOs, repositories, CSV/PDF/JSON export
 ├── di/           # Manual dependency container
-└── ui/           # Compose screens (groups, detail, editors, members, settings)
+└── ui/           # Compose screens (groups, detail, editors, settings)
 ```
 
 ## Building

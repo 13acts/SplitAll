@@ -11,7 +11,6 @@ import com.splitall.app.ui.expense.ExpenseEditScreen
 import com.splitall.app.ui.group.GroupDetailScreen
 import com.splitall.app.ui.groupedit.GroupEditScreen
 import com.splitall.app.ui.groups.GroupsScreen
-import com.splitall.app.ui.members.MembersScreen
 import com.splitall.app.ui.settings.SettingsScreen
 
 object Routes {
@@ -20,9 +19,6 @@ object Routes {
 
     const val GROUP_DETAIL = "group/{groupId}"
     fun groupDetail(groupId: Long) = "group/$groupId"
-
-    const val MEMBERS = "members/{groupId}"
-    fun members(groupId: Long) = "members/$groupId"
 
     const val GROUP_EDIT = "groupEdit/{groupId}"
     fun groupEdit(groupId: Long = NEW) = "groupEdit/$groupId"
@@ -70,17 +66,6 @@ fun SplitAllNavHost(container: AppContainer) {
                 onEditExpense = { expenseId ->
                     navController.navigate(Routes.expenseEdit(groupId, expenseId))
                 },
-                onOpenMembers = { navController.navigate(Routes.members(groupId)) },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable(
-            route = Routes.MEMBERS,
-            arguments = listOf(navArgument("groupId") { type = NavType.LongType }),
-        ) { entry ->
-            val groupId = entry.arguments?.getLong("groupId") ?: return@composable
-            MembersScreen(
-                groupId = groupId,
                 onBack = { navController.popBackStack() },
             )
         }
