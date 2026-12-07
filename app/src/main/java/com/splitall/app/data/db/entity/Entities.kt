@@ -55,6 +55,8 @@ data class ExpenseEntity(
     val category: ExpenseCategory = ExpenseCategory.OTHER,
     /** LocalDate epoch day of when the expense happened. */
     val dateEpochDay: Long,
+    /** Local time of day in minutes (0..1439), or null for date-only entries. */
+    val timeMinutesOfDay: Int? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )
 

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -92,19 +93,27 @@ import com.splitall.app.SplitAllApp
 import com.splitall.app.data.db.ExpenseWithDetails
 import com.splitall.app.data.db.entity.MemberEntity
 import com.splitall.app.engine.Money
+import com.splitall.app.engine.ReportBuilder
 import com.splitall.app.engine.SettlementCalculator
 import com.splitall.app.engine.TransferEntry
 import com.splitall.app.ui.ViewModelFactory
 import com.splitall.app.ui.components.MemberAvatar
 import com.splitall.app.ui.components.SwipeRevealRow
 import com.splitall.app.ui.components.icon
+import com.splitall.app.ui.theme.GoldAccent
+import com.splitall.app.ui.theme.GoldAccentDark
 import com.splitall.app.ui.theme.NegativeRed
 import com.splitall.app.ui.theme.NegativeRedDark
 import com.splitall.app.ui.theme.PositiveGreen
 import com.splitall.app.ui.theme.PositiveGreenDark
+import com.splitall.app.ui.theme.ZebraDark
+import com.splitall.app.ui.theme.ZebraLight
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val DATE_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("d MMM yyyy")
@@ -484,7 +493,8 @@ private fun ExpenseHeader(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = LocalDate.ofEpochDay(expense.dateEpochDay).format(DATE_FORMAT),
+                text = LocalDate.ofEpochDay(expense.dateEpochDay).format(DATE_FORMAT) +
+                    (expense.timeMinutesOfDay?.let { " · " + formatTimeOfDay(it) } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -912,13 +922,19 @@ private fun RecordTransferDialog(
 
 // ----------------------------------------------------------------- Summary tab
 
+private val MatrixTitleWidth = 150.dp
+private val MatrixAmountWidth = 96.dp
+private val MatrixByWidth = 110.dp
+private val MatrixDateWidth = 96.dp
+private val MatrixCreatedWidth = 96.dp
+private val MatrixMemberWidth = 104.dp
+private val MatrixLeadingWidth = MatrixTitleWidth + MatrixAmountWidth + MatrixByWidth
+
 @Composable
 private fun SummaryTab(
     state: GroupDetailUiState,
     onExportPdf: () -> Unit,
 ) {
-    val currency = state.currency
-    val memberById = state.members.associateBy { it.id }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -930,185 +946,139 @@ private fun SummaryTab(
                 Text(stringResource(R.string.export_pdf))
             }
         }
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.summary_totals),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    TotalLine(stringResource(R.string.total_spent), state.summary.totalSpentMinor, currency)
-                    TotalLine(stringResource(R.string.summary_total_paid), state.summary.totalPaidMinor, currency)
-                    TotalLine(
-                        stringResource(R.string.summary_total_transferred),
-                        state.summary.totalTransferredMinor,
-                        currency,
-                    )
-                }
-            }
-        }
+        item { SummaryTotalsLine(state) }
         item {
             Text(
-                text = stringResource(R.string.summary_balances),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        item {
-            Text(
-                text = stringResource(R.string.summary_amounts_in, currency),
-                style = MaterialTheme.typography.bodySmall,
+                text = stringResource(R.string.summary_created_with),
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        item { SummaryTable(state) }
+        item { SummaryMatrix(state) }
+        item { SuggestedPayments(state) }
+    }
+}
 
-        item {
-            Text(
-                text = stringResource(R.string.summary_settle),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        if (state.settlements.isEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.settled_up),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            items(state.settlements, key = { "s-${it.fromMemberId}-${it.toMemberId}" }) { settlement ->
-                SettlementRow(
-                    settlement = settlement,
-                    memberById = memberById,
-                    currency = currency,
-                )
-            }
-        }
+/** One compact line above the matrix: total spent, total paid, transfers recorded. */
+@Composable
+private fun SummaryTotalsLine(state: GroupDetailUiState) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CompactTotal(
+            label = stringResource(R.string.total_spent),
+            amountMinor = state.totalSpentMinor,
+            currency = state.currency,
+            modifier = Modifier.weight(1f),
+        )
+        CompactTotal(
+            label = stringResource(R.string.summary_total_paid),
+            amountMinor = state.totalPaidMinor,
+            currency = state.currency,
+            modifier = Modifier.weight(1f),
+        )
+        CompactTotal(
+            label = stringResource(R.string.summary_total_transferred),
+            amountMinor = state.totalTransferredMinor,
+            currency = state.currency,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
 
-        if (state.expenses.isNotEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.summary_expenses),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
+@Composable
+private fun CompactTotal(
+    label: String,
+    amountMinor: Long,
+    currency: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = Money.formatMinor(amountMinor, currency),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * The Splid-style ledger: every expense and payment on its own row, with a
+ * paid/owed pair per member. All rows share one horizontal scroll so the
+ * columns stay aligned, however many members there are.
+ */
+@Composable
+private fun SummaryMatrix(state: GroupDetailUiState) {
+    val memberById = state.members.associateBy { it.id }
+    val dark = isSystemInDarkTheme()
+    val gold = if (dark) GoldAccentDark else GoldAccent
+    val positive = if (dark) PositiveGreenDark else PositiveGreen
+    val negative = if (dark) NegativeRedDark else NegativeRed
+    val zebra = if (dark) ZebraDark else ZebraLight
+    val scroll = rememberScrollState()
+    val totalWidth = MatrixLeadingWidth + MatrixMemberWidth * state.members.size
+
+    Column(modifier = Modifier.horizontalScroll(scroll)) {
+        Row(
+            modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MatrixHeaderCell(stringResource(R.string.summary_title), MatrixTitleWidth)
+            MatrixHeaderCell(stringResource(R.string.summary_amount), MatrixAmountWidth, TextAlign.End)
+            MatrixHeaderCell(stringResource(R.string.summary_by), MatrixByWidth)
+            MatrixHeaderCell(stringResource(R.string.summary_date), MatrixDateWidth)
+            MatrixHeaderCell(stringResource(R.string.summary_created), MatrixCreatedWidth)
+            state.members.forEach { member ->
+                MatrixHeaderCell(member.name, MatrixMemberWidth)
             }
-            items(state.expenses, key = { "e-${it.expense.id}" }) { details ->
-                val expense = details.expense
-                val payerNames = details.payments
-                    .mapNotNull { memberById[it.memberId]?.name }
-                    .joinToString(", ")
-                val shares = state.sharesByExpense[expense.id]
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row {
-                        Text(
-                            text = expense.description.ifBlank { expense.category.name },
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = Money.formatMinor(expense.amountMinor, currency),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.paid_by, payerNames.ifBlank { "?" }) +
-                            " · " + LocalDate.ofEpochDay(expense.dateEpochDay).format(DATE_FORMAT),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (shares != null) {
-                        Text(
-                            text = state.members.mapNotNull { member ->
-                                val amount = shares[member.id] ?: return@mapNotNull null
-                                "${member.name} ${Money.formatPlainMinor(amount)}"
-                            }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+        }
+        Box(Modifier.width(totalWidth).height(2.dp).background(gold))
+
+        state.report.rows.forEachIndexed { index, row ->
+            val background = if (index % 2 == 1) zebra else Color.Transparent
+            Row(
+                modifier = Modifier.background(background),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MatrixBodyCell(row.title, MatrixTitleWidth)
+                MatrixBodyCell(Money.formatPlainMinor(row.amountMinor), MatrixAmountWidth, TextAlign.End)
+                MatrixBodyCell(
+                    text = row.payerIds.mapNotNull { memberById[it]?.name }.joinToString(", "),
+                    width = MatrixByWidth,
+                )
+                MatrixDateCell(row, MatrixDateWidth)
+                MatrixBodyCell(formatCreatedOn(row.createdAtMillis), MatrixCreatedWidth)
+                state.members.forEach { member ->
+                    MemberAmountCell(row.cells[member.id], MatrixMemberWidth, positive, negative)
                 }
             }
         }
 
-        if (state.transfers.isNotEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.summary_transfers),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            items(state.transfers, key = { "t-${it.id}" }) { transfer ->
-                TransferRow(
-                    transfer = transfer,
-                    memberById = memberById,
-                    currency = currency,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TotalLine(label: String, amountMinor: Long, currency: String) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = Money.formatMinor(amountMinor, currency),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
-@Composable
-private fun SummaryTable(state: GroupDetailUiState) {
-    val nameWidth = 110.dp
-    val cellWidth = 86.dp
-    val totalWidth = nameWidth + cellWidth * 5
-    val scroll = rememberScrollState()
-    val positive = if (isSystemInDarkTheme()) PositiveGreenDark else PositiveGreen
-    val negative = if (isSystemInDarkTheme()) NegativeRedDark else NegativeRed
-
-    Column(modifier = Modifier.horizontalScroll(scroll)) {
-        Row(modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer)) {
-            TableCell(stringResource(R.string.summary_member), nameWidth, bold = true)
-            TableCell(stringResource(R.string.summary_paid), cellWidth, TextAlign.End, bold = true)
-            TableCell(stringResource(R.string.summary_share), cellWidth, TextAlign.End, bold = true)
-            TableCell(stringResource(R.string.summary_sent), cellWidth, TextAlign.End, bold = true)
-            TableCell(stringResource(R.string.summary_received), cellWidth, TextAlign.End, bold = true)
-            TableCell(stringResource(R.string.summary_net), cellWidth, TextAlign.End, bold = true)
-        }
-        HorizontalDivider(modifier = Modifier.width(totalWidth))
-        state.members.forEachIndexed { index, member ->
-            val line = state.summary.memberLines.firstOrNull { it.memberId == member.id }
-            val net = line?.netMinor ?: 0L
-            val background = if (index % 2 == 1) {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-            } else {
-                Color.Transparent
-            }
-            Row(modifier = Modifier.background(background)) {
-                TableCell(member.name, nameWidth)
-                TableCell(line?.let { Money.formatPlainMinor(it.paidMinor) } ?: "-", cellWidth, TextAlign.End)
-                TableCell(line?.let { Money.formatPlainMinor(it.shareMinor) } ?: "-", cellWidth, TextAlign.End)
-                TableCell(line?.let { Money.formatPlainMinor(it.sentMinor) } ?: "-", cellWidth, TextAlign.End)
-                TableCell(line?.let { Money.formatPlainMinor(it.receivedMinor) } ?: "-", cellWidth, TextAlign.End)
-                TableCell(
+        Box(Modifier.width(totalWidth).height(2.dp).background(gold))
+        Row(
+            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MatrixBodyCell(stringResource(R.string.summary_net), MatrixTitleWidth, bold = true)
+            MatrixBodyCell("", MatrixAmountWidth)
+            MatrixBodyCell("", MatrixByWidth)
+            MatrixBodyCell("", MatrixDateWidth)
+            MatrixBodyCell("", MatrixCreatedWidth)
+            state.members.forEach { member ->
+                val net = state.report.netByMember[member.id] ?: 0L
+                MatrixBodyCell(
                     text = signedMoney(net),
-                    width = cellWidth,
+                    width = MatrixMemberWidth,
                     align = TextAlign.End,
                     bold = true,
                     color = when {
@@ -1118,13 +1088,70 @@ private fun SummaryTable(state: GroupDetailUiState) {
                     },
                 )
             }
-            HorizontalDivider(modifier = Modifier.width(totalWidth))
+        }
+        Box(Modifier.width(totalWidth).height(3.dp).background(gold))
+    }
+}
+
+/** Suggested settlements, kept roughly as wide as the first three columns. */
+@Composable
+private fun SuggestedPayments(state: GroupDetailUiState) {
+    val memberById = state.members.associateBy { it.id }
+    Card(
+        modifier = Modifier
+            .widthIn(max = MatrixLeadingWidth)
+            .fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.summary_suggested_payments),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (state.settlements.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settled_up),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                state.settlements.forEach { settlement ->
+                    SettlementRow(
+                        settlement = settlement,
+                        memberById = memberById,
+                        currency = state.currency,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun TableCell(
+private fun MatrixHeaderCell(
+    text: String,
+    width: Dp,
+    align: TextAlign = TextAlign.Start,
+) {
+    Text(
+        text = text,
+        modifier = Modifier
+            .width(width)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        textAlign = align,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun MatrixBodyCell(
     text: String,
     width: Dp,
     align: TextAlign = TextAlign.Start,
@@ -1136,7 +1163,7 @@ private fun TableCell(
         modifier = Modifier
             .width(width)
             .padding(horizontal = 8.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.labelSmall,
         textAlign = align,
         fontWeight = if (bold) FontWeight.SemiBold else null,
         color = color,
@@ -1145,13 +1172,86 @@ private fun TableCell(
     )
 }
 
+/** Date on the first line, the optional time of day on the second. */
+@Composable
+private fun MatrixDateCell(row: ReportBuilder.Row, width: Dp) {
+    Column(
+        modifier = Modifier
+            .width(width)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = LocalDate.ofEpochDay(row.dateEpochDay).format(DATE_FORMAT),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val minutes = row.timeMinutesOfDay
+        if (minutes != null) {
+            Text(
+                text = String.format(Locale.US, "%02d:%02d", minutes / 60, minutes % 60),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Paid on the left in green, owed on the right in red. */
+@Composable
+private fun MemberAmountCell(
+    cell: ReportBuilder.Cell?,
+    width: Dp,
+    positive: Color,
+    negative: Color,
+) {
+    Row(
+        modifier = Modifier
+            .width(width)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = cell?.paidMinor?.takeIf { it != 0L }?.let(Money::formatMinorForInput).orEmpty(),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelSmall,
+            color = positive,
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+        )
+        Text(
+            text = cell?.owedMinor?.takeIf { it != 0L }
+                ?.let { "−" + Money.formatMinorForInput(it) }
+                .orEmpty(),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelSmall,
+            color = negative,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+private fun formatCreatedOn(millis: Long): String {
+    if (millis <= 0L) return "—"
+    return Instant.ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .toLocalDate()
+        .format(DATE_FORMAT)
+}
+
+private fun formatTimeOfDay(minutes: Int): String =
+    String.format(Locale.US, "%02d:%02d", minutes / 60, minutes % 60)
+
 private fun signedMoney(minor: Long): String {
     val sign = when {
         minor > 0 -> "+"
         minor < 0 -> "−"
         else -> ""
     }
-    return sign + Money.formatPlainMinor(kotlin.math.abs(minor))
+    return sign + Money.formatMinorForInput(kotlin.math.abs(minor))
 }
 
 // ----------------------------------------------------------------------- Misc

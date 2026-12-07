@@ -22,9 +22,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
@@ -45,8 +48,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -76,6 +81,7 @@ import com.splitall.app.ui.components.label
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM yyyy")
 
@@ -154,22 +160,36 @@ fun ExpenseEditScreen(
             }
 
             // ---- Amount ----
+            val evaluated = state.amountMinor
             OutlinedTextField(
                 value = state.amountText,
                 onValueChange = viewModel::setAmountText,
                 label = { Text(stringResource(R.string.amount_label)) },
                 placeholder = { Text(stringResource(R.string.amount_hint)) },
                 prefix = { Text(currencySymbol(state.groupCurrency) + " ") },
-                isError = state.amountText.isNotEmpty() && state.amountMinor == null,
+                isError = state.amountText.isNotEmpty() && evaluated == null,
                 supportingText = {
-                    if (state.amountText.isNotEmpty() && state.amountMinor == null) {
-                        Text(stringResource(R.string.error_amount))
+                    when {
+                        state.amountText.isEmpty() -> Unit
+                        evaluated == null -> Text(stringResource(R.string.error_amount))
+                        state.amountIsExpression -> Text(
+                            stringResource(
+                                R.string.split_preview,
+                                Money.formatMinor(evaluated, state.groupCurrency),
+                            ),
+                        )
                     }
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 textStyle = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            CalculatorChips(
+                onToken = viewModel::appendAmountToken,
+                onBackspace = viewModel::backspaceAmount,
+                onClear = viewModel::clearAmount,
             )
             Spacer(Modifier.height(8.dp))
 
@@ -184,24 +204,78 @@ fun ExpenseEditScreen(
             )
             Spacer(Modifier.height(8.dp))
 
-            // ---- Date ----
+            // ---- Date & time ----
             var datePickerOpen by remember { mutableStateOf(false) }
-            OutlinedTextField(
-                value = LocalDate.ofEpochDay(state.dateEpochDay).format(DATE_FORMAT),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(stringResource(R.string.date_label)) },
-                trailingIcon = {
-                    IconButton(onClick = { datePickerOpen = true }) {
-                        Icon(
-                            Icons.Outlined.CalendarMonth,
-                            contentDescription = stringResource(R.string.date_label),
-                        )
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            var timePickerOpen by remember { mutableStateOf(false) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = LocalDate.ofEpochDay(state.dateEpochDay).format(DATE_FORMAT),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(R.string.date_label)) },
+                    trailingIcon = {
+                        IconButton(onClick = { datePickerOpen = true }) {
+                            Icon(
+                                Icons.Outlined.CalendarMonth,
+                                contentDescription = stringResource(R.string.date_label),
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.6f),
+                )
+                OutlinedTextField(
+                    value = state.timeMinutesOfDay?.let(::formatTimeOfDay).orEmpty(),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(R.string.time_label)) },
+                    placeholder = { Text(stringResource(R.string.time_add)) },
+                    trailingIcon = {
+                        IconButton(onClick = { timePickerOpen = true }) {
+                            Icon(
+                                Icons.Outlined.Schedule,
+                                contentDescription = stringResource(R.string.time_label),
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (timePickerOpen) {
+                val initial = state.timeMinutesOfDay ?: (12 * 60)
+                val pickerState = rememberTimePickerState(
+                    initialHour = initial / 60,
+                    initialMinute = initial % 60,
+                    is24Hour = true,
+                )
+                AlertDialog(
+                    onDismissRequest = { timePickerOpen = false },
+                    title = { Text(stringResource(R.string.time_label)) },
+                    text = { TimePicker(state = pickerState) },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.setTime(pickerState.hour * 60 + pickerState.minute)
+                                timePickerOpen = false
+                            },
+                        ) { Text(stringResource(R.string.action_ok)) }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    viewModel.setTime(null)
+                                    timePickerOpen = false
+                                },
+                            ) { Text(stringResource(R.string.time_none)) }
+                            TextButton(onClick = { timePickerOpen = false }) {
+                                Text(stringResource(R.string.action_cancel))
+                            }
+                        }
+                    },
+                )
+            }
             if (datePickerOpen) {
                 val pickerState = rememberDatePickerState(
                     initialSelectedDateMillis = state.dateEpochDay * 86_400_000L,
@@ -507,6 +581,47 @@ private fun RemainingHint(text: String, isError: Boolean) {
         modifier = Modifier.padding(vertical = 2.dp),
     )
 }
+
+/** Small operator chips under the amount field, for quick sums and splits. */
+@Composable
+private fun CalculatorChips(
+    onToken: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(vertical = 2.dp),
+    ) {
+        items(listOf("+", "−", "×", "÷", "(", ")")) { token ->
+            AssistChip(
+                onClick = { onToken(token) },
+                label = { Text(token) },
+            )
+        }
+        item {
+            AssistChip(
+                onClick = onClear,
+                label = { Text(stringResource(R.string.calculator_clear)) },
+            )
+        }
+        item {
+            AssistChip(
+                onClick = onBackspace,
+                label = {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Backspace,
+                        contentDescription = stringResource(R.string.action_backspace),
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+        }
+    }
+}
+
+private fun formatTimeOfDay(minutes: Int): String =
+    String.format(Locale.US, "%02d:%02d", minutes / 60, minutes % 60)
 
 /** Rows with a text input per participant for EXACT / SHARES / PERCENT methods. */
 @Composable

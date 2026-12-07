@@ -27,7 +27,7 @@ import com.splitall.app.data.db.entity.TransferEntity
         ShareEntity::class,
         TransferEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -64,9 +64,16 @@ abstract class SplitAllDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds an optional time of day to expenses; existing rows stay date-only. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `expenses` ADD COLUMN `timeMinutesOfDay` INTEGER")
+            }
+        }
+
         fun build(context: Context): SplitAllDatabase =
             Room.databaseBuilder(context, SplitAllDatabase::class.java, "splitall.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

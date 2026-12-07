@@ -98,6 +98,13 @@
     <string name="summary_sent">Sent</string>
     <string name="summary_received">Received</string>
     <string name="summary_net">Net</string>
+    <string name="summary_title">Title</string>
+    <string name="summary_amount">Amount</string>
+    <string name="summary_by">By</string>
+    <string name="summary_date">Date</string>
+    <string name="summary_created">Created</string>
+    <string name="summary_created_with">Created with SplitAll</string>
+    <string name="summary_suggested_payments">Suggested payments</string>
     <string name="summary_settle">Settle up</string>
     <string name="summary_expenses">Expenses</string>
     <string name="summary_transfers">Transfers</string>
@@ -113,6 +120,11 @@
     <string name="description_label">Description</string>
     <string name="description_placeholder">What was it for?</string>
     <string name="date_label">Date</string>
+    <string name="time_label">Time</string>
+    <string name="time_add">Add time</string>
+    <string name="time_none">No time</string>
+    <string name="calculator_clear">C</string>
+    <string name="action_backspace">Backspace</string>
     <string name="paid_by_section">Paid by</string>
     <string name="multiple_payers">Multiple payers</string>
     <string name="remaining_amount">Remaining: %s</string>

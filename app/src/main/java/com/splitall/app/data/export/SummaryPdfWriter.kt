@@ -5,15 +5,20 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import com.splitall.app.data.db.entity.MemberEntity
+import com.splitall.app.engine.ReportBuilder
 import com.splitall.app.engine.SettlementCalculator
-import com.splitall.app.engine.SummaryCalculator
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
- * Renders the group summary as a multi-page A4 PDF using only the platform
- * [PdfDocument] API — no third-party library, no permissions, fully offline.
+ * Renders the group summary as the same matrix as the Summary tab, on A4
+ * landscape pages. Uses only the platform [PdfDocument] API — no third-party
+ * library, no permissions, fully offline.
  */
 class SummaryPdfWriter {
 
@@ -21,119 +26,57 @@ class SummaryPdfWriter {
         file: File,
         groupName: String,
         currency: String,
-        memberNames: Map<Long, String>,
-        summary: SummaryCalculator.Summary,
+        members: List<MemberEntity>,
+        report: ReportBuilder.Report,
         settlements: List<SettlementCalculator.Settlement>,
+        totalSpentMinor: Long,
+        totalPaidMinor: Long,
+        totalTransferredMinor: Long,
     ) {
         val doc = PdfDocument()
         val page = Page(doc)
         page.begin()
 
         page.title(groupName)
-        page.muted("SplitAll summary · $currency · ${LocalDate.now()}")
-        page.spacer(20f)
-        page.kv("Total spent", money(summary.totalSpentMinor, currency))
-        page.kv("Total paid", money(summary.totalPaidMinor, currency))
-        page.kv("Transfers recorded", money(summary.totalTransferredMinor, currency))
-        page.spacer(20f)
+        page.muted("Created with SplitAll · $currency · ${LocalDate.now()}")
+        page.spacer(18f)
+        page.totals(
+            listOf(
+                "Total spent" to money(totalSpentMinor, currency),
+                "Total paid" to money(totalPaidMinor, currency),
+                "Transfers recorded" to money(totalTransferredMinor, currency),
+            )
+        )
+        page.spacer(16f)
 
-        page.heading("Balances")
-        page.table(
-            columns = listOf(
-                Col(1.6f),
-                Col(1f, Align.RIGHT),
-                Col(1f, Align.RIGHT),
-                Col(1f, Align.RIGHT),
-                Col(1f, Align.RIGHT),
-                Col(1f, Align.RIGHT),
-            ),
-            header = listOf("Member", "Paid", "Share", "Sent", "Received", "Net"),
-            rows = summary.memberLines.map { line ->
-                listOf(
-                    memberNames[line.memberId] ?: "?",
-                    money(line.paidMinor, currency),
-                    money(line.shareMinor, currency),
-                    money(line.sentMinor, currency),
-                    money(line.receivedMinor, currency),
-                    money(line.netMinor, currency),
-                )
-            },
+        page.matrix(
+            members = members,
+            rows = report.rows,
+            netByMember = report.netByMember,
+            currency = currency,
         )
 
-        page.spacer(20f)
-        page.heading("Settle up")
+        page.spacer(18f)
+        page.heading("Suggested payments")
         if (settlements.isEmpty()) {
             page.text("Everyone is settled up.")
         } else {
-            page.table(
-                columns = listOf(Col(1.4f), Col(1.4f), Col(1f, Align.RIGHT)),
-                header = listOf("From", "To", "Amount"),
-                rows = settlements.map { settlement ->
-                    listOf(
-                        memberNames[settlement.fromMemberId] ?: "?",
-                        memberNames[settlement.toMemberId] ?: "?",
-                        money(settlement.amountMinor, currency),
-                    )
-                },
-            )
-        }
-
-        if (summary.expenseLines.isNotEmpty()) {
-            page.spacer(20f)
-            page.heading("Expenses")
-            page.table(
-                columns = listOf(
-                    Col(0.9f),
-                    Col(1.7f),
-                    Col(0.9f, Align.RIGHT),
-                    Col(2.2f),
-                    Col(2.2f),
-                ),
-                header = listOf("Date", "Description", "Amount", "Paid by", "Split"),
-                rows = summary.expenseLines.map { line ->
-                    listOf(
-                        LocalDate.ofEpochDay(line.dateEpochDay).toString(),
-                        line.description.ifBlank { "—" },
-                        money(line.amountMinor, currency),
-                        line.payments.entries.joinToString("; ") { (id, amount) ->
-                            "${memberNames[id] ?: "?"} ${money(amount, currency)}"
-                        },
-                        line.shares.entries.joinToString("; ") { (id, amount) ->
-                            "${memberNames[id] ?: "?"} ${money(amount, currency)}"
-                        },
-                    )
-                },
-            )
-        }
-
-        if (summary.transferLines.isNotEmpty()) {
-            page.spacer(20f)
-            page.heading("Transfers")
-            page.table(
-                columns = listOf(
-                    Col(0.9f),
-                    Col(1.2f),
-                    Col(1.2f),
-                    Col(0.9f, Align.RIGHT),
-                    Col(1.6f),
-                ),
-                header = listOf("Date", "From", "To", "Amount", "Note"),
-                rows = summary.transferLines.map { line ->
-                    listOf(
-                        LocalDate.ofEpochDay(line.dateEpochDay).toString(),
-                        memberNames[line.fromMemberId] ?: "?",
-                        memberNames[line.toMemberId] ?: "?",
-                        money(line.amountMinor, currency),
-                        line.note.ifBlank { "—" },
-                    )
-                },
-            )
+            for (settlement in settlements) {
+                page.text(
+                    "${memberName(members, settlement.fromMemberId)} pays " +
+                        "${memberName(members, settlement.toMemberId)}: " +
+                        money(settlement.amountMinor, currency)
+                )
+            }
         }
 
         page.end()
         FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
     }
+
+    private fun memberName(members: List<MemberEntity>, id: Long): String =
+        members.firstOrNull { it.id == id }?.name ?: "?"
 
     private fun money(minor: Long, currency: String): String {
         val sign = if (minor < 0) "-" else ""
@@ -143,11 +86,10 @@ class SummaryPdfWriter {
 
     private enum class Align { LEFT, RIGHT }
 
-    private data class Col(val weight: Float, val align: Align = Align.LEFT)
-
     private class Page(private val doc: PdfDocument) {
-        private val width = 1240
-        private val height = 1754
+        // A4 landscape at ~150 dpi.
+        private val width = 1754
+        private val height = 1240
         private val margin = 56f
         private val footerSpace = 56f
         private val contentWidth: Float get() = width - 2 * margin
@@ -158,15 +100,25 @@ class SummaryPdfWriter {
         private var y = 0f
 
         private val titlePaint = paint(44f, Color.BLACK, true)
-        private val headingPaint = paint(28f, Color.BLACK, true)
-        private val bodyPaint = paint(20f, Color.BLACK, false)
-        private val mutedPaint = paint(18f, Color.rgb(90, 100, 94), false)
-        private val headerPaint = paint(18f, Color.BLACK, true)
-        private val footerPaint = paint(14f, Color.rgb(130, 138, 132), false)
+        private val headingPaint = paint(26f, Color.BLACK, true)
+        private val bodyPaint = paint(18f, Color.BLACK, false)
+        private val mutedPaint = paint(16f, Color.rgb(90, 100, 94), false)
+        private val headerPaint = paint(15f, Color.BLACK, true)
+        private val cellPaint = paint(15f, Color.BLACK, false)
+        private val cellBoldPaint = paint(15f, Color.BLACK, true)
+        private val moneyPaint = paint(14f, Color.BLACK, false)
+        private val moneyBoldPaint = paint(14f, Color.BLACK, true)
+        private val footerPaint = paint(13f, Color.rgb(130, 138, 132), false)
 
+        private val green = Color.rgb(46, 125, 50)
+        private val red = Color.rgb(198, 40, 40)
+        private val gold = Color.rgb(201, 162, 39)
         private val headerBg = Color.rgb(226, 239, 230)
-        private val altBg = Color.rgb(247, 250, 247)
+        private val altBg = Color.rgb(246, 250, 246)
+        private val netBg = Color.rgb(233, 239, 234)
         private val lineColor = Color.rgb(200, 212, 203)
+
+        private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy")
 
         fun begin() {
             newPage()
@@ -214,57 +166,85 @@ class SummaryPdfWriter {
         }
 
         fun heading(text: String) {
-            ensure(56f)
-            y += 10f
+            ensure(52f)
+            y += 8f
             canvas.drawText(text, margin, y + 26f, headingPaint)
-            y += 44f
+            y += 40f
         }
 
-        fun kv(label: String, value: String) {
+        fun totals(entries: List<Pair<String, String>>) {
             ensure(30f)
-            canvas.drawText(label, margin, y + 20f, bodyPaint)
-            val valueX = width - margin - bodyPaint.measureText(value)
-            canvas.drawText(value, valueX, y + 20f, bodyPaint)
+            var x = margin
+            val columnWidth = contentWidth / entries.size
+            for ((label, value) in entries) {
+                canvas.drawText(label, x, y + 18f, mutedPaint)
+                val valueWidth = bodyPaint.measureText(value)
+                canvas.drawText(value, x + columnWidth - valueWidth - 24f, y + 18f, bodyPaint)
+                x += columnWidth
+            }
             y += 30f
         }
 
         fun text(value: String) {
             val lines = wrap(value, bodyPaint, contentWidth, 4)
-            ensure(lines.size * 26f)
+            ensure(lines.size * 24f)
             for (line in lines) {
-                canvas.drawText(line, margin, y + 20f, bodyPaint)
-                y += 26f
+                canvas.drawText(line, margin, y + 18f, bodyPaint)
+                y += 24f
             }
         }
 
-        fun table(columns: List<Col>, header: List<String>, rows: List<List<String>>) {
-            val widths = columns.map { contentWidth * it.weight }
-            val xs = FloatArray(columns.size)
-            var acc = margin
-            for (i in columns.indices) {
-                xs[i] = acc
-                acc += widths[i]
+        /** The paid/owed matrix, one row per expense or payment. */
+        fun matrix(
+            members: List<MemberEntity>,
+            rows: List<ReportBuilder.Row>,
+            netByMember: Map<Long, Long>,
+            currency: String,
+        ) {
+            val memberCount = members.size.coerceAtLeast(1)
+            val leadWidth = if (memberCount <= 5) 900f else 760f
+            val titleWidth = leadWidth * 0.34f
+            val amountWidth = leadWidth * 0.16f
+            val byWidth = leadWidth * 0.22f
+            val dateWidth = leadWidth * 0.16f
+            val createdWidth = leadWidth * 0.12f
+            val memberWidth = (contentWidth - leadWidth) / memberCount
+
+            val xs = FloatArray(5 + memberCount)
+            xs[0] = margin
+            xs[1] = xs[0] + titleWidth
+            xs[2] = xs[1] + amountWidth
+            xs[3] = xs[2] + byWidth
+            xs[4] = xs[3] + dateWidth
+            var acc = xs[4] + createdWidth
+            for (i in members.indices) {
+                xs[5 + i] = acc
+                acc += memberWidth
             }
-            val headerHeight = 44f
-            val lineHeight = 24f
-            val pad = 8f
+            val widths = floatArrayOf(titleWidth, amountWidth, byWidth, dateWidth, createdWidth) +
+                FloatArray(memberCount) { memberWidth }
+
+            val headerHeight = 42f
+            val rowHeight = 30f
+            val pad = 6f
 
             fun drawHeader() {
-                ensure(headerHeight)
+                ensure(headerHeight + 3f)
                 canvas.drawRect(margin, y, margin + contentWidth, y + headerHeight, fill(headerBg))
-                header.forEachIndexed { i, label ->
-                    canvas.drawText(label, xs[i] + pad, y + headerHeight / 2 + 7f, headerPaint)
+                val labels = listOf("Title", "Amount", "By", "Date", "Created") +
+                    members.map { it.name }
+                labels.forEachIndexed { i, label ->
+                    val text = fit(label, headerPaint, widths[i] - 2 * pad)
+                    canvas.drawText(text, xs[i] + pad, y + headerHeight / 2 + 6f, headerPaint)
                 }
                 y += headerHeight
+                canvas.drawRect(margin, y, margin + contentWidth, y + 3f, fill(gold))
+                y += 3f
             }
 
             drawHeader()
+
             rows.forEachIndexed { index, row ->
-                val cells = row.mapIndexed { i, value ->
-                    wrap(value, bodyPaint, widths[i] - 2 * pad, 3)
-                }
-                val lines = cells.maxOfOrNull { it.size } ?: 1
-                val rowHeight = lines * lineHeight + 2 * pad
                 if (y + rowHeight > height - margin - footerSpace) {
                     newPage()
                     drawHeader()
@@ -272,19 +252,112 @@ class SummaryPdfWriter {
                 if (index % 2 == 1) {
                     canvas.drawRect(margin, y, margin + contentWidth, y + rowHeight, fill(altBg))
                 }
-                cells.forEachIndexed { i, cellLines ->
-                    cellLines.forEachIndexed { lineIndex, line ->
-                        val textWidth = bodyPaint.measureText(line)
-                        val textX = when (columns[i].align) {
-                            Align.RIGHT -> xs[i] + widths[i] - pad - textWidth
-                            Align.LEFT -> xs[i] + pad
-                        }
-                        canvas.drawText(line, textX, y + pad + 18f + lineIndex * lineHeight, bodyPaint)
+                val baseline = y + rowHeight / 2 + 5f
+
+                drawCell(fit(row.title, cellPaint, widths[0] - 2 * pad), xs[0] + pad, baseline, cellPaint)
+                drawRight(fit(plain(row.amountMinor), cellPaint, widths[1] - 2 * pad), xs[1], widths[1], baseline, cellPaint)
+                val payerNames = row.payerIds
+                    .mapNotNull { id -> members.firstOrNull { it.id == id }?.name }
+                    .joinToString(", ")
+                drawCell(fit(payerNames, cellPaint, widths[2] - 2 * pad), xs[2] + pad, baseline, cellPaint)
+                drawCell(fit(dateText(row), cellPaint, widths[3] - 2 * pad), xs[3] + pad, baseline, cellPaint)
+                drawCell(fit(createdText(row.createdAtMillis), cellPaint, widths[4] - 2 * pad), xs[4] + pad, baseline, cellPaint)
+
+                members.forEachIndexed { i, member ->
+                    val cell = row.cells[member.id]
+                    val cellX = xs[5 + i]
+                    val half = widths[5 + i] / 2f
+                    val paid = cell?.paidMinor ?: 0L
+                    val owed = cell?.owedMinor ?: 0L
+                    if (paid != 0L) {
+                        val text = fit(plain(paid), moneyPaint, half - 2 * pad)
+                        val paint = Paint(moneyPaint).apply { color = green }
+                        drawCell(text, cellX + pad, baseline, paint)
+                    }
+                    if (owed != 0L) {
+                        val text = fit("-" + plain(owed), moneyPaint, half - 2 * pad)
+                        val paint = Paint(moneyPaint).apply { color = red }
+                        drawRight(text, cellX + half, half - pad, baseline, paint)
                     }
                 }
                 y += rowHeight
                 canvas.drawLine(margin, y, margin + contentWidth, y, stroke(lineColor))
             }
+
+            // Net footer with thicker gold rules.
+            if (y + 34f > height - margin - footerSpace) {
+                newPage()
+                drawHeader()
+            }
+            canvas.drawRect(margin, y, margin + contentWidth, y + 3f, fill(gold))
+            y += 3f
+            val netHeight = 34f
+            canvas.drawRect(margin, y, margin + contentWidth, y + netHeight, fill(netBg))
+            val baseline = y + netHeight / 2 + 5f
+            drawCell("Net", xs[0] + pad, baseline, cellBoldPaint)
+            members.forEachIndexed { i, member ->
+                val net = netByMember[member.id] ?: 0L
+                val text = fit(signed(net), moneyBoldPaint, widths[5 + i] - 2 * pad)
+                val paint = Paint(moneyBoldPaint).apply {
+                    color = when {
+                        net > 0 -> green
+                        net < 0 -> red
+                        else -> Color.BLACK
+                    }
+                }
+                drawRight(text, xs[5 + i], widths[5 + i] - pad, baseline, paint)
+            }
+            y += netHeight
+            canvas.drawRect(margin, y, margin + contentWidth, y + 3f, fill(gold))
+            y += 3f
+        }
+
+        private fun dateText(row: ReportBuilder.Row): String {
+            val date = LocalDate.ofEpochDay(row.dateEpochDay).format(dateFormat)
+            val minutes = row.timeMinutesOfDay ?: return date
+            return "$date ${(minutes / 60).toString().padStart(2, '0')}:${(minutes % 60).toString().padStart(2, '0')}"
+        }
+
+        private fun createdText(millis: Long): String {
+            if (millis <= 0L) return "—"
+            return Instant.ofEpochMilli(millis)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+                .format(dateFormat)
+        }
+
+        private fun signed(minor: Long): String {
+            val sign = when {
+                minor > 0 -> "+"
+                minor < 0 -> "-"
+                else -> ""
+            }
+            return sign + plain(kotlin.math.abs(minor))
+        }
+
+        private fun plain(minor: Long): String {
+            val sign = if (minor < 0) "-" else ""
+            val abs = kotlin.math.abs(minor)
+            return "$sign${abs / 100}.${(abs % 100).toString().padStart(2, '0')}"
+        }
+
+        private fun drawCell(text: String, x: Float, baseline: Float, paint: Paint) {
+            canvas.drawText(text, x, baseline, paint)
+        }
+
+        private fun drawRight(text: String, columnX: Float, columnWidth: Float, baseline: Float, paint: Paint) {
+            val textWidth = paint.measureText(text)
+            canvas.drawText(text, columnX + columnWidth - textWidth, baseline, paint)
+        }
+
+        /** Shortens text with an ellipsis when it does not fit its column. */
+        private fun fit(text: String, paint: Paint, maxWidth: Float): String {
+            if (text.isEmpty() || paint.measureText(text) <= maxWidth) return text
+            var trimmed = text
+            while (trimmed.isNotEmpty() && paint.measureText("$trimmed…") > maxWidth) {
+                trimmed = trimmed.dropLast(1)
+            }
+            return "$trimmed…"
         }
 
         private fun wrap(text: String, paint: Paint, maxWidth: Float, maxLines: Int): List<String> {

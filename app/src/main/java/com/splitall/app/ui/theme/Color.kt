@@ -57,3 +57,9 @@ val PositiveGreen = Color(0xFF2E7D32)
 val NegativeRed = Color(0xFFC62828)
 val PositiveGreenDark = Color(0xFF81C995)
 val NegativeRedDark = Color(0xFFEF9A9A)
+
+// Summary matrix accents.
+val GoldAccent = Color(0xFFC9A227)
+val GoldAccentDark = Color(0xFFE8C766)
+val ZebraLight = Color(0x0D006D3B)
+val ZebraDark = Color(0x145BDD92)

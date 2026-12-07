@@ -30,14 +30,19 @@ festivals, the office coffee fund — for free, forever, offline.
 - Per-member balances and **minimal "who pays whom" settlement suggestions**
 - **Transfers between members** — record a payment manually or tap **Settled**
   on a suggestion (with Undo), and balances update immediately
-- **Summary tab** with an Excel-style table: paid, share, sent, received and net
-  per person, plus every expense split and transfer
-- **PDF summary export** (built-in Android PDF API, offline) with balances, who
-  receives what, per-person splits and payment history
+- **Summary tab** with a Splid-style ledger matrix: every expense and transfer
+  on its own chronological row, with paid (green) and owed (red) amounts per
+  member, a bold net footer, and suggested payments underneath
+- **Amount calculator**: type `12,50 + 3 × 2` in the amount field, or use the
+  operator chips; the result previews live and is rounded to cents
+- **Time of day on expenses** — new expenses default to the current time, the
+  time can be cleared to keep an entry date-only, and transfers stay date-only
+- **PDF summary export** (built-in Android PDF API, offline) as an A4 landscape
+  matrix matching the Summary tab, plus suggested payments
 - 20 currencies, locale-aware formatting (works with `12,34` and `12.34` input)
-- Categories with icons, date picker, CSV export per group (expenses, balances,
-  share matrix, transfers)
-- Full JSON backup / restore, including transfers
+- Categories with icons, date picker, CSV export per group (expenses with time,
+  balances, share matrix, transfers)
+- Full JSON backup / restore, including transfers and expense times
 - Material 3 theming with dynamic color and dark mode
 - 100% offline — no permissions, no ads, no tracking
 
@@ -47,8 +52,8 @@ festivals, the office coffee fund — for free, forever, offline.
 - Room database (6 tables: groups, members, expenses, payments, shares, transfers)
 - MVVM + Repository, StateFlow, Navigation Compose, manual DI
 - Money math in `Long` minor units — never floats
-- JUnit tests for the split, settlement, balance, summary and auto-fill engines
-  (51 tests)
+- JUnit tests for the split, settlement, balance, summary, auto-fill and amount
+  expression engines (67 tests)
 - PDF export with `android.graphics.pdf.PdfDocument` — no extra dependency
 
 ## Project structure

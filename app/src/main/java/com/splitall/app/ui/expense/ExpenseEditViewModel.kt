@@ -10,6 +10,7 @@ import com.splitall.app.data.model.ExpenseCategory
 import com.splitall.app.data.model.SplitMethod
 import com.splitall.app.data.repository.ExpenseRepository
 import com.splitall.app.data.repository.GroupRepository
+import com.splitall.app.engine.AmountExpression
 import com.splitall.app.engine.Money
 import com.splitall.app.engine.SplitCalculator
 import com.splitall.app.engine.SplitSpec
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 
 data class ExpenseEditUiState(
     val loading: Boolean = true,
@@ -27,6 +29,8 @@ data class ExpenseEditUiState(
     val description: String = "",
     val amountText: String = "",
     val dateEpochDay: Long = LocalDate.now().toEpochDay(),
+    /** Local time of day in minutes (0..1439); null keeps the entry date-only. */
+    val timeMinutesOfDay: Int? = LocalTime.now().let { it.hour * 60 + it.minute },
     val category: ExpenseCategory = ExpenseCategory.OTHER,
     val members: List<MemberEntity> = emptyList(),
     val singlePayerId: Long = 0L,
@@ -46,8 +50,13 @@ data class ExpenseEditUiState(
     val saved: Boolean = false,
     val deleted: Boolean = false,
 ) {
+    /** Evaluates the amount field, which may hold a small arithmetic expression. */
     val amountMinor: Long?
-        get() = Money.parseToMinor(amountText)
+        get() = AmountExpression.evaluateToMinor(amountText)
+
+    /** True when the field contains an expression rather than a plain number. */
+    val amountIsExpression: Boolean
+        get() = amountText.any { it in "+-*/()" }
 
     /** Payer id -> paid amount in minor units; null when inputs are invalid. */
     val parsedPayers: Map<Long, Long>?
@@ -234,6 +243,7 @@ class ExpenseEditViewModel(
                         description = expense.description,
                         amountText = Money.formatMinorForInput(expense.amountMinor),
                         dateEpochDay = expense.dateEpochDay,
+                        timeMinutesOfDay = expense.timeMinutesOfDay,
                         category = expense.category,
                         splitMethod = expense.splitMethod,
                         singlePayerId = details.payments.firstOrNull()?.memberId ?: 0L,
@@ -272,12 +282,40 @@ class ExpenseEditViewModel(
 
     fun setAmountText(value: String) = _state.update { current ->
         current
-            .copy(amountText = value.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(13))
+            .copy(amountText = value.filter { c -> c.isDigit() || c in ".,+-*/() " }.take(60))
+            .withSplitAutoFill(editedId = null)
+            .withPayerAutoFill(editedId = null)
+    }
+
+    /** Appends an operator/operand chip to the amount field. */
+    fun appendAmountToken(token: String) = _state.update { current ->
+        val next = (current.amountText.trimEnd() + " " + token).trim()
+        current
+            .copy(amountText = next.take(60))
+            .withSplitAutoFill(editedId = null)
+            .withPayerAutoFill(editedId = null)
+    }
+
+    fun backspaceAmount() = _state.update { current ->
+        current
+            .copy(amountText = current.amountText.dropLast(1))
+            .withSplitAutoFill(editedId = null)
+            .withPayerAutoFill(editedId = null)
+    }
+
+    fun clearAmount() = _state.update { current ->
+        current
+            .copy(amountText = "")
             .withSplitAutoFill(editedId = null)
             .withPayerAutoFill(editedId = null)
     }
 
     fun setDate(epochDay: Long) = _state.update { it.copy(dateEpochDay = epochDay) }
+
+    /** Sets the time of day, or clears it when [minutes] is null (date-only entry). */
+    fun setTime(minutes: Int?) = _state.update {
+        it.copy(timeMinutesOfDay = minutes?.coerceIn(0, 1439))
+    }
 
     fun setCategory(category: ExpenseCategory) = _state.update { it.copy(category = category) }
 
@@ -285,9 +323,11 @@ class ExpenseEditViewModel(
 
     fun toggleMultiplePayers(enabled: Boolean) = _state.update { current ->
         val next = if (enabled) {
+            val amountText = current.amountMinor?.let { Money.formatMinorForInput(it) }
+                ?: current.amountText
             current.copy(
                 multiplePayers = true,
-                payerAmounts = mapOf(current.singlePayerId to current.amountText),
+                payerAmounts = mapOf(current.singlePayerId to amountText),
             )
         } else {
             val bestPayer = current.parsedPayers?.maxByOrNull { entry -> entry.value }?.key
@@ -420,6 +460,7 @@ class ExpenseEditViewModel(
                 splitMethod = current.splitMethod,
                 category = current.category,
                 dateEpochDay = current.dateEpochDay,
+                timeMinutesOfDay = current.timeMinutesOfDay,
             )
             val payments = payers.map { (memberId, paid) ->
                 PaymentEntity(expenseId = id, memberId = memberId, amountMinor = paid)

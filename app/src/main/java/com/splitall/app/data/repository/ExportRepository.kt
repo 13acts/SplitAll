@@ -15,6 +15,7 @@ import com.splitall.app.data.db.entity.ShareEntity
 import com.splitall.app.data.db.entity.TransferEntity
 import com.splitall.app.data.export.SummaryPdfWriter
 import com.splitall.app.engine.ExpenseEntry
+import com.splitall.app.engine.ReportBuilder
 import com.splitall.app.engine.SettlementCalculator
 import com.splitall.app.engine.SplitCalculator
 import com.splitall.app.engine.SummaryCalculator
@@ -39,6 +40,7 @@ class ExportRepository(
         val expenses: List<ExpenseWithDetails>,
         val summary: SummaryCalculator.Summary,
         val settlements: List<SettlementCalculator.Settlement>,
+        val report: ReportBuilder.Report,
     )
 
     private suspend fun loadGroupData(groupId: Long): GroupData? {
@@ -56,6 +58,7 @@ class ExportRepository(
             expenses = expenses,
             summary = summary,
             settlements = SettlementCalculator.computeSettlements(balances),
+            report = ReportBuilder.build(members.map { it.id }, entries, transferEntries),
         )
     }
 
@@ -66,7 +69,7 @@ class ExportRepository(
         val names = data.members.associate { it.id to it.name }
         val sb = StringBuilder()
 
-        sb.appendLine("Date,Description,Category,Paid by,Amount,Currency,Split method,Split")
+        sb.appendLine("Date,Time,Description,Category,Paid by,Amount,Currency,Split method,Split")
         for (detail in data.expenses) {
             val expense = detail.expense
             val payers = detail.payments.joinToString("; ") { payment ->
@@ -81,6 +84,9 @@ class ExportRepository(
             sb.appendLine(
                 listOf(
                     LocalDate.ofEpochDay(expense.dateEpochDay).format(isoDate),
+                    expense.timeMinutesOfDay?.let { minutes ->
+                        "${(minutes / 60).toString().padStart(2, '0')}:${(minutes % 60).toString().padStart(2, '0')}"
+                    }.orEmpty(),
                     expense.description.csv(),
                     expense.category.name.csv(),
                     payers.csv(),
@@ -151,7 +157,6 @@ class ExportRepository(
 
     suspend fun exportGroupPdf(groupId: Long): File? {
         val data = loadGroupData(groupId) ?: return null
-        val names = data.members.associate { it.id to it.name }
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, "splitall-${sanitize(data.group.name)}-summary.pdf")
         return try {
@@ -159,9 +164,12 @@ class ExportRepository(
                 file = file,
                 groupName = data.group.name,
                 currency = data.group.currency,
-                memberNames = names,
-                summary = data.summary,
+                members = data.members,
+                report = data.report,
                 settlements = data.settlements,
+                totalSpentMinor = data.summary.totalSpentMinor,
+                totalPaidMinor = data.summary.totalPaidMinor,
+                totalTransferredMinor = data.summary.totalTransferredMinor,
             )
             file
         } catch (_: Exception) {
@@ -202,17 +210,17 @@ class ExportRepository(
 
         val expenses = JSONArray()
         db.expenseDao().getAllOnce().forEach { expense ->
-            expenses.put(
-                JSONObject()
-                    .put("id", expense.id)
-                    .put("groupId", expense.groupId)
-                    .put("description", expense.description)
-                    .put("amountMinor", expense.amountMinor)
-                    .put("splitMethod", expense.splitMethod.name)
-                    .put("category", expense.category.name)
-                    .put("dateEpochDay", expense.dateEpochDay)
-                    .put("createdAt", expense.createdAt)
-            )
+            val json = JSONObject()
+                .put("id", expense.id)
+                .put("groupId", expense.groupId)
+                .put("description", expense.description)
+                .put("amountMinor", expense.amountMinor)
+                .put("splitMethod", expense.splitMethod.name)
+                .put("category", expense.category.name)
+                .put("dateEpochDay", expense.dateEpochDay)
+                .put("createdAt", expense.createdAt)
+            expense.timeMinutesOfDay?.let { json.put("timeMinutesOfDay", it) }
+            expenses.put(json)
         }
         root.put("expenses", expenses)
 
@@ -323,6 +331,12 @@ class ExportRepository(
                                 splitMethod = enumValueOf(expense.optString("splitMethod", "EQUAL")),
                                 category = enumValueOf(expense.optString("category", "OTHER")),
                                 dateEpochDay = expense.getLong("dateEpochDay"),
+                                // Version 3 backups may carry an optional time of day.
+                                timeMinutesOfDay = if (expense.has("timeMinutesOfDay")) {
+                                    expense.getInt("timeMinutesOfDay")
+                                } else {
+                                    null
+                                },
                                 createdAt = expense.optLong("createdAt", System.currentTimeMillis()),
                             )
                         )
@@ -421,6 +435,6 @@ class ExportRepository(
     private fun String.csv(): String = "\"${replace("\"", "\"\"")}\""
 
     companion object {
-        private const val BACKUP_VERSION = 2
+        private const val BACKUP_VERSION = 3
     }
 }

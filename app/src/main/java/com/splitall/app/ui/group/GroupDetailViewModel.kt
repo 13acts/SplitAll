@@ -12,6 +12,7 @@ import com.splitall.app.data.repository.TransferRepository
 import com.splitall.app.data.repository.toExpenseEntry
 import com.splitall.app.data.repository.toTransferEntry
 import com.splitall.app.engine.ExpenseEntry
+import com.splitall.app.engine.ReportBuilder
 import com.splitall.app.engine.SettlementCalculator
 import com.splitall.app.engine.SummaryCalculator
 import com.splitall.app.engine.TransferEntry
@@ -39,6 +40,10 @@ data class GroupDetailUiState(
     val sharesByExpense: Map<Long, Map<Long, Long>> = emptyMap(),
     val summary: SummaryCalculator.Summary = SummaryCalculator.Summary.empty(),
     val totalSpentMinor: Long = 0L,
+    val totalPaidMinor: Long = 0L,
+    val totalTransferredMinor: Long = 0L,
+    /** Chronological matrix of expenses and payments, one row per entry. */
+    val report: ReportBuilder.Report = ReportBuilder.Report.empty(),
 ) {
     val currency: String get() = group?.currency ?: "EUR"
 }
@@ -78,6 +83,9 @@ class GroupDetailViewModel(
             sharesByExpense = entries.associate { it.id to it.shares },
             summary = summary,
             totalSpentMinor = summary.totalSpentMinor,
+            totalPaidMinor = entries.sumOf { it.amountMinor },
+            totalTransferredMinor = transferEntries.sumOf { it.amountMinor },
+            report = ReportBuilder.build(members.map { it.id }, entries, transferEntries),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GroupDetailUiState())
 

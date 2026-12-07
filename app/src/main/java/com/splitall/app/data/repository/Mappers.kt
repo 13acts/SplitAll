@@ -28,6 +28,8 @@ fun ExpenseWithDetails.toExpenseEntry(): ExpenseEntry? = try {
         amountMinor = expense.amountMinor,
         payments = payments.associate { it.memberId to it.amountMinor },
         shares = SplitCalculator.calculate(expense.amountMinor, toSplitSpec()),
+        timeMinutesOfDay = expense.timeMinutesOfDay,
+        createdAtMillis = expense.createdAt,
     )
 } catch (_: IllegalArgumentException) {
     null
@@ -40,4 +42,5 @@ fun TransferEntity.toTransferEntry(): TransferEntry = TransferEntry(
     amountMinor = amountMinor,
     dateEpochDay = dateEpochDay,
     note = note,
+    createdAtMillis = createdAt,
 )
