@@ -601,7 +601,7 @@ private fun BalancesTab(
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        items(state.members, key = { it.id }) { member ->
+        items(state.members, key = { "member-${it.id}" }) { member ->
             val balance = state.balances[member.id] ?: 0L
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -704,7 +704,10 @@ private fun BalancesTab(
                 }
             }
         } else {
-            items(state.settlements, key = { "${it.fromMemberId}-${it.toMemberId}" }) { settlement ->
+            items(
+                state.settlements,
+                key = { "settlement-${it.fromMemberId}-${it.toMemberId}" },
+            ) { settlement ->
                 SettlementRow(
                     settlement = settlement,
                     memberById = memberById,
@@ -727,7 +730,7 @@ private fun BalancesTab(
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-            items(state.transfers, key = { it.id }) { transfer ->
+            items(state.transfers, key = { "transfer-${it.id}" }) { transfer ->
                 TransferRow(
                     transfer = transfer,
                     memberById = memberById,
