@@ -14,6 +14,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Renders the group summary as the same matrix as the Summary tab, on A4
@@ -32,6 +33,7 @@ class SummaryPdfWriter {
         totalSpentMinor: Long,
         totalPaidMinor: Long,
         totalTransferredMinor: Long,
+        shareByMember: Map<Long, Long>,
     ) {
         val doc = PdfDocument()
         val page = Page(doc)
@@ -55,6 +57,21 @@ class SummaryPdfWriter {
             netByMember = report.netByMember,
             currency = currency,
         )
+
+        if (report.rows.any { it.kind == ReportBuilder.RowKind.EXPENSE }) {
+            page.spacer(18f)
+            page.heading("Total expenditure")
+            page.table(
+                header = listOf("Member", "Share", "%"),
+                weights = listOf(0.6f, 0.24f, 0.16f),
+                aligns = listOf(Align.LEFT, Align.RIGHT, Align.RIGHT),
+                rows = members.map { member ->
+                    val share = shareByMember[member.id] ?: 0L
+                    listOf(member.name, plain(share), percent(share, totalSpentMinor))
+                } + listOf(listOf("Total", plain(totalSpentMinor), "100.0%")),
+                boldLastRow = true,
+            )
+        }
 
         page.spacer(18f)
         page.heading("Suggested payments")
@@ -312,6 +329,69 @@ class SummaryPdfWriter {
             y += 3f
         }
 
+        /** A small member/share/percent table used by the expenditure section. */
+        fun table(
+            header: List<String>,
+            rows: List<List<String>>,
+            weights: List<Float>,
+            aligns: List<Align>,
+            boldLastRow: Boolean = false,
+        ) {
+            val widths = weights.map { contentWidth * it }
+            val xs = FloatArray(header.size)
+            var acc = margin
+            for (i in header.indices) {
+                xs[i] = acc
+                acc += widths[i]
+            }
+            val rowHeight = 28f
+            val pad = 8f
+
+            fun drawHeader() {
+                ensure(rowHeight + 2f)
+                canvas.drawRect(margin, y, margin + contentWidth, y + rowHeight, fill(headerBg))
+                header.forEachIndexed { i, label ->
+                    canvas.drawText(
+                        fit(label, headerPaint, widths[i] - 2 * pad),
+                        xs[i] + pad,
+                        y + rowHeight / 2 + 5f,
+                        headerPaint,
+                    )
+                }
+                y += rowHeight
+                canvas.drawRect(margin, y, margin + contentWidth, y + 2f, fill(gold))
+                y += 2f
+            }
+
+            drawHeader()
+            rows.forEachIndexed { index, row ->
+                val bold = boldLastRow && index == rows.lastIndex
+                val extra = if (bold) 2f else 0f
+                if (y + rowHeight + extra > height - margin - footerSpace) {
+                    newPage()
+                    drawHeader()
+                }
+                if (bold) {
+                    canvas.drawRect(margin, y, margin + contentWidth, y + 2f, fill(gold))
+                    y += 2f
+                    canvas.drawRect(margin, y, margin + contentWidth, y + rowHeight, fill(netBg))
+                } else if (index % 2 == 1) {
+                    canvas.drawRect(margin, y, margin + contentWidth, y + rowHeight, fill(altBg))
+                }
+                val baseline = y + rowHeight / 2 + 5f
+                row.forEachIndexed { i, value ->
+                    val paint = if (bold) cellBoldPaint else cellPaint
+                    val text = fit(value, paint, widths[i] - 2 * pad)
+                    when (aligns[i]) {
+                        Align.RIGHT -> drawRight(text, xs[i], widths[i] - pad, baseline, paint)
+                        Align.LEFT -> canvas.drawText(text, xs[i] + pad, baseline, paint)
+                    }
+                }
+                y += rowHeight
+                canvas.drawLine(margin, y, margin + contentWidth, y, stroke(lineColor))
+            }
+        }
+
         private fun dateText(row: ReportBuilder.Row): String {
             val date = LocalDate.ofEpochDay(row.dateEpochDay).format(dateFormat)
             val minutes = row.timeMinutesOfDay ?: return date
@@ -333,12 +413,6 @@ class SummaryPdfWriter {
                 else -> ""
             }
             return sign + plain(kotlin.math.abs(minor))
-        }
-
-        private fun plain(minor: Long): String {
-            val sign = if (minor < 0) "-" else ""
-            val abs = kotlin.math.abs(minor)
-            return "$sign${abs / 100}.${(abs % 100).toString().padStart(2, '0')}"
         }
 
         private fun drawCell(text: String, x: Float, baseline: Float, paint: Paint) {
@@ -427,3 +501,13 @@ class SummaryPdfWriter {
         }
     }
 }
+
+/** Locale-independent money without a currency code: "12.34". */
+private fun plain(minor: Long): String {
+    val sign = if (minor < 0) "-" else ""
+    val abs = kotlin.math.abs(minor)
+    return "$sign${abs / 100}.${(abs % 100).toString().padStart(2, '0')}"
+}
+
+private fun percent(share: Long, total: Long): String =
+    if (total <= 0L) "0.0%" else String.format(Locale.US, "%.1f%%", share * 100.0 / total)

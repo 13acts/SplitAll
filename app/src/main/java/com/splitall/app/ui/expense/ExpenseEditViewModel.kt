@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -287,11 +288,16 @@ class ExpenseEditViewModel(
             .withPayerAutoFill(editedId = null)
     }
 
-    /** Appends an operator/operand chip to the amount field. */
-    fun appendAmountToken(token: String) = _state.update { current ->
-        val next = (current.amountText.trimEnd() + " " + token).trim()
+    /** Applies one keypad press to the amount field. */
+    fun pressAmountKey(key: String) = _state.update { current ->
         current
-            .copy(amountText = next.take(60))
+            .copy(
+                amountText = AmountExpression.appendKey(
+                    current.amountText,
+                    key,
+                    decimalSeparator,
+                ),
+            )
             .withSplitAutoFill(editedId = null)
             .withPayerAutoFill(editedId = null)
     }
@@ -485,5 +491,10 @@ class ExpenseEditViewModel(
             expenseRepository.deleteExpense(expenseId)
             _state.update { it.copy(deleted = true) }
         }
+    }
+
+    companion object {
+        /** Locale decimal separator shown on the keypad; the parser accepts both , and . */
+        private val decimalSeparator: Char = DecimalFormatSymbols.getInstance().decimalSeparator
     }
 }

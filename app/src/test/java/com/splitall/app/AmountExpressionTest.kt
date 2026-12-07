@@ -75,4 +75,51 @@ class AmountExpressionTest {
     fun `rejects overlong input`() {
         assertNull(AmountExpression.evaluateToMinor("1+".repeat(40) + "1"))
     }
+
+    @Test
+    fun `keypad appends digits and spaced operators`() {
+        var text = ""
+        text = AmountExpression.appendKey(text, "1")
+        text = AmountExpression.appendKey(text, "5")
+        assertEquals("15", text)
+        text = AmountExpression.appendKey(text, "+")
+        assertEquals("15 + ", text)
+        text = AmountExpression.appendKey(text, "3")
+        assertEquals("15 + 3", text)
+        assertEquals(1800L, AmountExpression.evaluateToMinor(text))
+    }
+
+    @Test
+    fun `keypad replaces a duplicate operator`() {
+        assertEquals("15 × ", AmountExpression.appendKey("15 + ", "×"))
+        assertEquals("15 ÷ ", AmountExpression.appendKey("15 ×", "÷"))
+        assertEquals("−", AmountExpression.appendKey("", "−"))
+        assertEquals("", AmountExpression.appendKey("", "+"))
+    }
+
+    @Test
+    fun `keypad allows one decimal separator per number`() {
+        assertEquals("12,", AmountExpression.appendKey("12", ","))
+        assertEquals("12,5", AmountExpression.appendKey("12,", "5"))
+        assertEquals("12,5", AmountExpression.appendKey("12,5", ","))
+        assertEquals("15 + 0,", AmountExpression.appendKey("15 + ", ","))
+        assertEquals("0,", AmountExpression.appendKey("", ","))
+        assertEquals("(0,", AmountExpression.appendKey("(", ","))
+    }
+
+    @Test
+    fun `keypad only closes parentheses after a value`() {
+        assertEquals("(", AmountExpression.appendKey("", "("))
+        assertEquals("15 × (", AmountExpression.appendKey("15 × ", "("))
+        assertEquals("15", AmountExpression.appendKey("15", "("))
+        assertEquals("(15)", AmountExpression.appendKey("(15", ")"))
+        assertEquals("(15)", AmountExpression.appendKey("(15)", ")"))
+    }
+
+    @Test
+    fun `keypad caps the input length`() {
+        var text = ""
+        repeat(70) { text = AmountExpression.appendKey(text, "9") }
+        assertEquals(60, text.length)
+    }
 }

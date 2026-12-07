@@ -170,6 +170,7 @@ class ExportRepository(
                 totalSpentMinor = data.summary.totalSpentMinor,
                 totalPaidMinor = data.summary.totalPaidMinor,
                 totalTransferredMinor = data.summary.totalTransferredMinor,
+                shareByMember = data.summary.memberLines.associate { it.memberId to it.shareMinor },
             )
             file
         } catch (_: Exception) {

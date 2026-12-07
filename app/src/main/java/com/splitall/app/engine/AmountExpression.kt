@@ -16,6 +16,90 @@ object AmountExpression {
 
     private const val MAX_LENGTH = 60
 
+    /** Operator glyphs the keypad can insert. */
+    private val OPERATOR_CHARS = setOf('+', '−', '-', '×', '*', '÷', '/')
+
+    /**
+     * Applies one keypad press to the amount text.
+     *
+     * Digits and the decimal separator append directly, operators and
+     * parentheses are spaced so the result stays readable, and a few obvious
+     * mistakes are absorbed (a second decimal separator in the same number, a
+     * leading binary operator, a duplicate operator). The result always stays
+     * within [MAX_LENGTH] characters.
+     */
+    fun appendKey(text: String, key: String, decimalSeparator: Char = ','): String {
+        val result = when {
+            key.length == 1 && key[0].isDigit() -> text + key
+            key == decimalSeparator.toString() || key == "," || key == "." ->
+                appendDecimal(text, decimalSeparator)
+
+            key.length == 1 && key[0] in OPERATOR_CHARS -> appendOperator(text, key[0])
+            key == "(" || key == ")" -> appendParenthesis(text, key[0])
+            else -> text
+        }
+        return result.take(MAX_LENGTH)
+    }
+
+    private fun appendDecimal(text: String, separator: Char): String {
+        if (text.isEmpty()) return "0$separator"
+        val trimmed = text.trimEnd()
+        val last = trimmed.lastOrNull() ?: return "0$separator"
+        if (last == ')') return text
+        if (last == '(') return "${trimmed}0$separator"
+        if (last in OPERATOR_CHARS) return "$trimmed 0$separator"
+        val segment = trimmed.takeLastWhile {
+            it !in OPERATOR_CHARS && it != '(' && it != ')' && it != ' '
+        }
+        if (segment.contains('.') || segment.contains(',')) return text
+        return text + separator
+    }
+
+    private fun appendOperator(text: String, operator: Char): String {
+        val normalized = when (operator) {
+            '*' -> '×'
+            '/' -> '÷'
+            '-' -> '−'
+            else -> operator
+        }
+        val base = text.trimEnd()
+        if (base.isEmpty()) {
+            return if (normalized == '−') "−" else ""
+        }
+        if (base.length == 1 && base[0] == '−') {
+            return if (normalized == '−') "−" else ""
+        }
+        val last = base.last()
+        if (last == '(') {
+            return if (normalized == '−') "$base−" else base
+        }
+        if (last in OPERATOR_CHARS) {
+            return base.dropLast(1).trimEnd() + " $normalized "
+        }
+        return "$base $normalized "
+    }
+
+    private fun appendParenthesis(text: String, paren: Char): String {
+        val base = text.trimEnd()
+        return when (paren) {
+            '(' -> when {
+                base.isEmpty() -> "("
+                text.last().isWhitespace() -> "$text("
+                base.last() in OPERATOR_CHARS -> "$base ("
+                else -> base
+            }
+
+            ')' -> {
+                val open = base.count { it == '(' }
+                val close = base.count { it == ')' }
+                val hasValue = base.isNotEmpty() && (base.last().isDigit() || base.last() == ')')
+                if (hasValue && open > close) "$base)" else base
+            }
+
+            else -> base
+        }
+    }
+
     /** Returns the value in minor units, or null when the expression is invalid. */
     fun evaluateToMinor(text: String): Long? {
         val normalized = text.trim()

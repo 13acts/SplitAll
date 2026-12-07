@@ -251,7 +251,6 @@ fun GroupDetailScreen(
             val tabs = listOf(
                 stringResource(R.string.tab_expenses),
                 stringResource(R.string.tab_balances),
-                stringResource(R.string.tab_settle),
                 stringResource(R.string.tab_summary),
             )
             TabRow(selectedTabIndex = selectedTab) {
@@ -270,8 +269,7 @@ fun GroupDetailScreen(
                     onDeleteExpense = { pendingDeleteExpenseId = it },
                 )
 
-                1 -> BalancesTab(state = state)
-                2 -> SettleTab(
+                1 -> BalancesTab(
                     state = state,
                     onSettle = viewModel::settle,
                     onSettleAll = viewModel::settleAll,
@@ -581,12 +579,24 @@ private fun AmountLine(name: String, amountMinor: Long, currency: String) {
 
 // ---------------------------------------------------------------- Balances tab
 
+/**
+ * Balances and settle-up in one place: each member's net position with the
+ * proportional bars, then the suggested transfers with their Settled actions,
+ * plus manual transfer recording and history.
+ */
 @Composable
-private fun BalancesTab(state: GroupDetailUiState) {
+private fun BalancesTab(
+    state: GroupDetailUiState,
+    onSettle: (SettlementCalculator.Settlement) -> Unit,
+    onSettleAll: () -> Unit,
+    onRecordTransfer: () -> Unit,
+    onDeleteTransfer: (Long) -> Unit,
+) {
     val currency = state.currency
     val maxAbs = state.balances.values.maxOfOrNull { kotlin.math.abs(it) } ?: 0L
     val positive = if (isSystemInDarkTheme()) PositiveGreenDark else PositiveGreen
     val negative = if (isSystemInDarkTheme()) NegativeRedDark else NegativeRed
+    val memberById = state.members.associateBy { it.id }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -644,25 +654,15 @@ private fun BalancesTab(state: GroupDetailUiState) {
                 }
             }
         }
-    }
-}
 
-// ------------------------------------------------------------------ Settle tab
-
-@Composable
-private fun SettleTab(
-    state: GroupDetailUiState,
-    onSettle: (SettlementCalculator.Settlement) -> Unit,
-    onSettleAll: () -> Unit,
-    onRecordTransfer: () -> Unit,
-    onDeleteTransfer: (Long) -> Unit,
-) {
-    val currency = state.currency
-    val memberById = state.members.associateBy { it.id }
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+        item {
+            Text(
+                text = stringResource(R.string.summary_settle),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         item {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -746,6 +746,8 @@ private fun SettleTab(
         }
     }
 }
+
+// ------------------------------------------------------------- Settle components
 
 @Composable
 private fun SettlementRow(
@@ -956,6 +958,7 @@ private fun SummaryTab(
         }
         item { SummaryMatrix(state) }
         item { SuggestedPayments(state) }
+        item { ExpenditureTable(state) }
     }
 }
 
@@ -1129,6 +1132,132 @@ private fun SuggestedPayments(state: GroupDetailUiState) {
         }
     }
 }
+
+/** How much of the total each member consumed (their own share), transfers excluded. */
+@Composable
+private fun ExpenditureTable(state: GroupDetailUiState) {
+    if (state.expenses.isEmpty()) return
+    val total = state.totalSpentMinor
+    val shares = state.summary.memberLines.associate { it.memberId to it.shareMinor }
+    val dark = isSystemInDarkTheme()
+    val gold = if (dark) GoldAccentDark else GoldAccent
+    val zebra = if (dark) ZebraDark else ZebraLight
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(vertical = 12.dp)) {
+            Text(
+                text = stringResource(R.string.summary_expenditure),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+
+            Row(modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer)) {
+                ExpenditureCell(
+                    text = stringResource(R.string.summary_member),
+                    modifier = Modifier.weight(1f),
+                    bold = true,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                ExpenditureCell(
+                    text = stringResource(R.string.summary_share),
+                    modifier = Modifier.width(100.dp),
+                    align = TextAlign.End,
+                    bold = true,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                ExpenditureCell(
+                    text = stringResource(R.string.summary_percent),
+                    modifier = Modifier.width(64.dp),
+                    align = TextAlign.End,
+                    bold = true,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Box(Modifier.fillMaxWidth().height(2.dp).background(gold))
+
+            state.members.forEachIndexed { index, member ->
+                val share = shares[member.id] ?: 0L
+                Row(
+                    modifier = Modifier.background(if (index % 2 == 1) zebra else Color.Transparent),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MemberAvatar(name = member.name, colorArgb = member.colorArgb, size = 24.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = member.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    ExpenditureCell(
+                        text = Money.formatPlainMinor(share),
+                        modifier = Modifier.width(100.dp),
+                        align = TextAlign.End,
+                    )
+                    ExpenditureCell(
+                        text = percentText(share, total),
+                        modifier = Modifier.width(64.dp),
+                        align = TextAlign.End,
+                    )
+                }
+            }
+
+            Box(Modifier.fillMaxWidth().height(2.dp).background(gold))
+            Row(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))) {
+                ExpenditureCell(
+                    text = stringResource(R.string.summary_total),
+                    modifier = Modifier.weight(1f),
+                    bold = true,
+                )
+                ExpenditureCell(
+                    text = Money.formatPlainMinor(total),
+                    modifier = Modifier.width(100.dp),
+                    align = TextAlign.End,
+                    bold = true,
+                )
+                ExpenditureCell(
+                    text = percentText(total, total),
+                    modifier = Modifier.width(64.dp),
+                    align = TextAlign.End,
+                    bold = true,
+                )
+            }
+            Box(Modifier.fillMaxWidth().height(3.dp).background(gold))
+        }
+    }
+}
+
+@Composable
+private fun ExpenditureCell(
+    text: String,
+    modifier: Modifier,
+    align: TextAlign = TextAlign.Start,
+    bold: Boolean = false,
+    color: Color = Color.Unspecified,
+) {
+    Text(
+        text = text,
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.labelSmall,
+        textAlign = align,
+        fontWeight = if (bold) FontWeight.SemiBold else null,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+private fun percentText(share: Long, total: Long): String =
+    if (total <= 0L) "0.0%" else String.format(Locale.US, "%.1f%%", share * 100.0 / total)
 
 @Composable
 private fun MatrixHeaderCell(

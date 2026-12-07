@@ -41,7 +41,6 @@
     <!-- Group detail screen -->
     <string name="tab_expenses">Expenses</string>
     <string name="tab_balances">Balances</string>
-    <string name="tab_settle">Settle up</string>
     <string name="tab_summary">Summary</string>
     <string name="expense_new">Add expense</string>
     <string name="expenses_empty_title">No expenses yet</string>
@@ -105,6 +104,9 @@
     <string name="summary_created">Created</string>
     <string name="summary_created_with">Created with SplitAll</string>
     <string name="summary_suggested_payments">Suggested payments</string>
+    <string name="summary_expenditure">Total expenditure</string>
+    <string name="summary_percent">%</string>
+    <string name="summary_total">Total</string>
     <string name="summary_settle">Settle up</string>
     <string name="summary_expenses">Expenses</string>
     <string name="summary_transfers">Transfers</string>
