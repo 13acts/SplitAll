@@ -15,6 +15,9 @@ class ExpenseRepository(private val db: SplitAllDatabase) {
     suspend fun getExpenseWithDetails(expenseId: Long): ExpenseWithDetails? =
         db.expenseDao().getWithDetails(expenseId)
 
+    suspend fun getExpenses(groupId: Long): List<ExpenseWithDetails> =
+        db.expenseDao().getWithDetailsForGroup(groupId)
+
     /**
      * Inserts or updates the expense together with its payments and shares
      * in a single transaction.

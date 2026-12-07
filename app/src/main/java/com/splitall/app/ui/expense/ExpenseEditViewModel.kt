@@ -10,7 +10,9 @@ import com.splitall.app.data.model.ExpenseCategory
 import com.splitall.app.data.model.SplitMethod
 import com.splitall.app.data.repository.ExpenseRepository
 import com.splitall.app.data.repository.GroupRepository
+import com.splitall.app.data.repository.resolvedShares
 import com.splitall.app.engine.AmountExpression
+import com.splitall.app.engine.EqualSplitFairness
 import com.splitall.app.engine.Money
 import com.splitall.app.engine.SplitCalculator
 import com.splitall.app.engine.SplitSpec
@@ -42,6 +44,10 @@ data class ExpenseEditUiState(
     val splitMethod: SplitMethod = SplitMethod.EQUAL,
     /** memberId -> per-method value text (exact amount / shares / percent). */
     val shareValues: Map<Long, String> = emptyMap(),
+    /** Previous equal splits, most recent first, used to rotate rounding cents. */
+    val roundingHistory: List<EqualSplitFairness.PastSplit> = emptyList(),
+    /** Original stored order when editing; keeps an unchanged expense stable. */
+    val roundingOrderOnOpen: List<Long>? = null,
     /** Last field filled automatically, so the UI can flash it. */
     val autoFilledShareId: Long? = null,
     /** Last payer field filled automatically, so the UI can flash it. */
@@ -166,6 +172,18 @@ data class ExpenseEditUiState(
             return sum
         }
 
+    /** Participant order used for an equal split, including fair rounding history. */
+    fun equalParticipantOrder(participantIds: List<Long>): List<Long> {
+        val original = roundingOrderOnOpen
+        if (original != null &&
+            original.size == participantIds.size &&
+            original.toSet() == participantIds.toSet()
+        ) {
+            return original
+        }
+        return EqualSplitFairness.nextParticipantOrder(participantIds, roundingHistory)
+    }
+
     /**
      * memberId -> money this member ends up paying for this expense, using the
      * same largest-remainder maths as a saved split. Shown under each field so
@@ -179,8 +197,9 @@ data class ExpenseEditUiState(
             if (ordered.isEmpty()) return emptyMap()
             return when (splitMethod) {
                 SplitMethod.EQUAL -> {
-                    val shares = SplitCalculator.previewShares(amount, List(ordered.size) { 1L })
-                    ordered.zip(shares).toMap()
+                    val fairOrder = equalParticipantOrder(ordered)
+                    val shares = SplitCalculator.previewShares(amount, List(fairOrder.size) { 1L })
+                    fairOrder.zip(shares).toMap()
                 }
 
                 SplitMethod.EXACT -> buildMap {
@@ -225,6 +244,19 @@ class ExpenseEditViewModel(
         viewModelScope.launch {
             val group = groupRepository.getGroup(groupId)
             val members = groupRepository.getMembers(groupId)
+            val roundingHistory = expenseRepository.getExpenses(groupId)
+                .filter {
+                    it.expense.id != expenseId && it.expense.splitMethod == SplitMethod.EQUAL
+                }
+                .mapNotNull { detail ->
+                    val amounts = runCatching { detail.resolvedShares() }.getOrNull()
+                        ?: return@mapNotNull null
+                    EqualSplitFairness.PastSplit(
+                        participantIdsInRoundingOrder = detail.shares.map { it.memberId },
+                        totalMinor = detail.expense.amountMinor,
+                        amounts = amounts,
+                    )
+                }
             val currency = group?.currency ?: "EUR"
             if (expenseId > 0L) {
                 val details = expenseRepository.getExpenseWithDetails(expenseId)
@@ -241,6 +273,8 @@ class ExpenseEditViewModel(
                         isEdit = true,
                         groupCurrency = currency,
                         members = members,
+                        roundingHistory = roundingHistory,
+                        roundingOrderOnOpen = details.shares.map { it.memberId },
                         description = expense.description,
                         amountText = Money.formatMinorForInput(expense.amountMinor),
                         dateEpochDay = expense.dateEpochDay,
@@ -261,6 +295,7 @@ class ExpenseEditViewModel(
                         isEdit = false,
                         groupCurrency = currency,
                         members = members,
+                        roundingHistory = roundingHistory,
                         singlePayerId = members.firstOrNull()?.id ?: 0L,
                         participants = members.map { m -> m.id }.toSet(),
                     )
@@ -405,10 +440,8 @@ class ExpenseEditViewModel(
             if (amount == null || state.participants.isEmpty()) {
                 state.participants.associateWith { "" }
             } else {
-                val amounts = SplitCalculator.calculate(
-                    amount,
-                    SplitSpec.Equal(state.participants.toList()),
-                )
+                val fairOrder = state.equalParticipantOrder(state.participants.toList())
+                val amounts = SplitCalculator.calculate(amount, SplitSpec.Equal(fairOrder))
                 amounts.mapValues { (_, v) -> Money.formatMinorForInput(v) }
             }
         }
@@ -451,9 +484,19 @@ class ExpenseEditViewModel(
             val amount = current.amountMinor ?: return@launch
             val payers = current.parsedPayers ?: return@launch
             val spec = current.splitSpec ?: return@launch
-            // Engine double-check; the UI should already guarantee this.
-            try {
-                SplitCalculator.calculate(amount, spec)
+            val shareParticipantOrder = if (spec is SplitSpec.Equal) {
+                current.equalParticipantOrder(spec.participantIds)
+            } else {
+                spec.participantIds
+            }
+            val splitForSave = if (spec is SplitSpec.Equal) {
+                SplitSpec.Equal(shareParticipantOrder)
+            } else {
+                spec
+            }
+            val calculatedShares = try {
+                // Engine double-check; the UI should already guarantee this.
+                SplitCalculator.calculate(amount, splitForSave)
             } catch (_: IllegalArgumentException) {
                 return@launch
             }
@@ -471,12 +514,14 @@ class ExpenseEditViewModel(
             val payments = payers.map { (memberId, paid) ->
                 PaymentEntity(expenseId = id, memberId = memberId, amountMinor = paid)
             }
-            val shares = current.participants.map { memberId ->
+            val shares = shareParticipantOrder.map { memberId ->
                 ShareEntity(
                     expenseId = id,
                     memberId = memberId,
                     weight = current.shareValues[memberId]?.toLongOrNull() ?: 1L,
-                    exactAmountMinor = Money.parseToMinor(current.shareValues[memberId].orEmpty()) ?: 0L,
+                    // Persist the rounded result as well, so the member who got
+                    // the extra cent is remembered by the next equal split.
+                    exactAmountMinor = calculatedShares[memberId] ?: 0L,
                     percentBp = Money.parsePercentToBp(current.shareValues[memberId].orEmpty()) ?: 0L,
                 )
             }

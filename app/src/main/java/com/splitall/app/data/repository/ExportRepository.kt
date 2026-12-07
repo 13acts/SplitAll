@@ -17,7 +17,6 @@ import com.splitall.app.data.export.SummaryPdfWriter
 import com.splitall.app.engine.ExpenseEntry
 import com.splitall.app.engine.ReportBuilder
 import com.splitall.app.engine.SettlementCalculator
-import com.splitall.app.engine.SplitCalculator
 import com.splitall.app.engine.SummaryCalculator
 import com.splitall.app.engine.TransferEntry
 import org.json.JSONArray
@@ -75,9 +74,7 @@ class ExportRepository(
             val payers = detail.payments.joinToString("; ") { payment ->
                 "${names[payment.memberId] ?: "?"}:${csvMoney(payment.amountMinor)}"
             }
-            val shares = runCatching {
-                SplitCalculator.calculate(expense.amountMinor, detail.toSplitSpec())
-            }.getOrNull().orEmpty()
+            val shares = runCatching { detail.resolvedShares() }.getOrNull().orEmpty()
             val split = shares.entries.joinToString("; ") { (memberId, amount) ->
                 "${names[memberId] ?: "?"}:${csvMoney(amount)}"
             }

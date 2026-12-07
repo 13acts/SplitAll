@@ -17,6 +17,24 @@ fun ExpenseWithDetails.toSplitSpec(): SplitSpec = when (expense.splitMethod) {
 }
 
 /**
+ * Returns the rounded amount owed by each member. New expenses persist those
+ * amounts in the unused-for-calculation `exactAmountMinor` field, which keeps
+ * the rounding rotation stable across app launches and exports. Old rows did
+ * not store them, so they fall back to the deterministic calculated split.
+ */
+fun ExpenseWithDetails.resolvedShares(): Map<Long, Long> {
+    val stored = shares.associate { it.memberId to it.exactAmountMinor }
+    val participantIds = toSplitSpec().participantIds.toSet()
+    if (stored.keys == participantIds &&
+        stored.values.all { it >= 0L } &&
+        stored.values.sum() == expense.amountMinor
+    ) {
+        return stored
+    }
+    return SplitCalculator.calculate(expense.amountMinor, toSplitSpec())
+}
+
+/**
  * Converts an expense row into a ledger entry. Returns null for a corrupt
  * expense (invalid split data) instead of breaking the whole stream.
  */
@@ -27,7 +45,7 @@ fun ExpenseWithDetails.toExpenseEntry(): ExpenseEntry? = try {
         dateEpochDay = expense.dateEpochDay,
         amountMinor = expense.amountMinor,
         payments = payments.associate { it.memberId to it.amountMinor },
-        shares = SplitCalculator.calculate(expense.amountMinor, toSplitSpec()),
+        shares = resolvedShares(),
         timeMinutesOfDay = expense.timeMinutesOfDay,
         createdAtMillis = expense.createdAt,
     )

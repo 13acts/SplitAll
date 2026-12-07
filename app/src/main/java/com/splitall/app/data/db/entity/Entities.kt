@@ -96,6 +96,11 @@ data class PaymentEntity(
  * - SHARES: [weight]
  * - PERCENT: [percentBp] (100% = 10000)
  * - EQUAL: none (participation itself is enough)
+ *
+ * [exactAmountMinor] also stores the final rounded allocation for newly saved
+ * expenses of every method. This remembers who received an uneven cent, so
+ * future equal splits can rotate the rounding and exports keep the same split.
+ * Legacy rows contain zero there outside EXACT and are recalculated on read.
  */
 /**
  * A direct payment between two members, recorded when a debt is settled

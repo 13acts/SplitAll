@@ -21,6 +21,9 @@ festivals, the office coffee fund — for free, forever, offline.
 - Members with colored avatars, managed from the group editor
 - Expenses with **single or multiple payers**
 - Split methods: **Equal · Exact amounts · Shares · Percent**
+- **Fair cent rounding across expenses**: for splits such as 5 € ÷ 3, the
+  rounded shares are remembered and the extra cents rotate between members
+  instead of always going to the same person
 - **Live money previews** under exact, share and percent fields, so you see the
   real amount each person pays while typing
 - **Auto-fill**: the last split (and last payer) field is filled automatically
@@ -57,7 +60,7 @@ festivals, the office coffee fund — for free, forever, offline.
 - MVVM + Repository, StateFlow, Navigation Compose, manual DI
 - Money math in `Long` minor units — never floats
 - JUnit tests for the split, settlement, balance, summary, auto-fill and amount
-  expression engines (72 tests)
+  expression engines, including fair rounding (77 tests)
 - PDF export with `android.graphics.pdf.PdfDocument` — no extra dependency
 
 ## Project structure
@@ -94,7 +97,7 @@ From the repo root (`gradlew.bat` on Windows, `./gradlew` on macOS/Linux):
 ```
 gradlew.bat assembleDebug   # builds the debug APK
 gradlew.bat installDebug    # installs it on a connected device/emulator
-gradlew.bat test            # runs the 72 JVM unit tests
+gradlew.bat test            # runs the 77 JVM unit tests
 ```
 
 Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`
@@ -164,7 +167,9 @@ gradlew.bat bundleRelease   # app/build/outputs/bundle/release/app-release.aab
 - Every amount is a `Long` in minor units (cents). No floats anywhere.
 - Splits use the **largest remainder method**, so the parts always sum exactly
   to the total — a 10.00 € bill split three ways is 3.34 / 3.33 / 3.33, never
-  3.33 / 3.33 / 3.33 with a lost cent.
+  3.33 / 3.33 / 3.33 with a lost cent. Equal splits remember the rounded result
+  and rotate the extra cents on subsequent expenses, so repeated uneven bills
+  do not always charge the first members the larger share.
 - Settlement uses a greedy **minimum cash flow** pass: biggest debtor pays
   biggest creditor, repeat. You get at most *n − 1* transfers for *n* members.
 - Transfers are **not expenses**: a payment from A to B moves money between
