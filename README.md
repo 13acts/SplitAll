@@ -72,17 +72,92 @@ app/src/main/java/com/splitall/app/
 
 ## Building
 
+### Requirements
+
+- JDK 17 or newer (Android Studio bundles one; JDK 21 works too)
+- Android SDK **Platform 35** + Build-Tools
+- The SDK location, via one of:
+  - `local.properties` in the repo root with `sdk.dir`, e.g.
+    `sdk.dir=C:\\Users\\<you>\\AppData\\Local\\Android\\Sdk`
+  - or the `ANDROID_HOME` environment variable
+  - Android Studio writes `local.properties` on first sync; the file is
+    gitignored, so each clone needs its own
+
 ### Android Studio
-Open the project folder, let it sync, press **Run**.
+
+Open the project folder, let it sync, press **Run** — the zero-setup path.
 
 ### Command line
-```
-gradlew.bat assembleDebug
-gradlew.bat test
-```
-APK output: `app/build/outputs/apk/debug/app-debug.apk`
 
-Requirements: JDK 17+, Android SDK platform 35.
+From the repo root (`gradlew.bat` on Windows, `./gradlew` on macOS/Linux):
+
+```
+gradlew.bat assembleDebug   # builds the debug APK
+gradlew.bat installDebug    # installs it on a connected device/emulator
+gradlew.bat test            # runs the 72 JVM unit tests
+```
+
+Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`
+
+## Release APK
+
+Release APKs must be signed with your own keystore. The Gradle path below is
+the shortest from a terminal; Android Studio can do it too (see below).
+
+### 1. Bump the version
+
+Edit `app/build.gradle.kts`: increment `versionCode` and set `versionName`
+(e.g. `1.1.0`). Android refuses to update over an APK with the same
+`versionCode`.
+
+### 2. Create a keystore (once)
+
+From the repo root, with the JDK's `keytool`:
+
+```
+keytool -genkeypair -v -keystore splitall-release.jks -alias splitall -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Keep the keystore and both passwords backed up and private: every future update
+must be signed with the **same** key, or Android rejects the install.
+`*.jks` / `*.keystore` are already gitignored, so the keystore stays out of git.
+
+### 3. Tell Gradle about it
+
+Create `keystore.properties` in the repo root (gitignored too):
+
+```
+storeFile=splitall-release.jks
+storePassword=yourStorePassword
+keyAlias=splitall
+keyPassword=yourKeyPassword
+```
+
+### 4. Build
+
+```
+gradlew.bat assembleRelease
+```
+
+Signed APK: `app/build/outputs/apk/release/app-release.apk` — ready to install
+or share. `gradlew.bat installRelease` installs it on a connected device.
+
+Without `keystore.properties` the build still succeeds, but the result is
+`app-release-unsigned.apk`, which Android refuses to install. Signing is what
+turns it into a releasable APK.
+
+### Alternative: Android Studio
+
+**Build → Generate Signed App Bundle / APK → APK**, pick or create the keystore,
+select the **release** variant. Output: `app/release/app-release.apk`.
+
+### Play Store
+
+Upload an app bundle instead of an APK:
+
+```
+gradlew.bat bundleRelease   # app/build/outputs/bundle/release/app-release.aab
+```
 
 ## How the money math works
 

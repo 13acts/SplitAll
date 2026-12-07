@@ -9,3 +9,5 @@
 .cxx/
 *.jks
 *.keystore
+# Release signing credentials (see "Release APK" in README.md)
+/keystore.properties

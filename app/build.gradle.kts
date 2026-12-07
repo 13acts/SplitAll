@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+}
+
+// Optional release signing. Put keystore.properties in the repo root with
+// storeFile, storePassword, keyAlias and keyPassword to sign release builds.
+// The file is gitignored; without it, assembleRelease stays unsigned.
+val releaseKeystoreProperties = Properties()
+rootProject.file("keystore.properties").takeIf { it.isFile }?.let {
+    it.inputStream().use(releaseKeystoreProperties::load)
 }
 
 android {
@@ -17,8 +27,22 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        if (releaseKeystoreProperties.getProperty("storeFile") != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystoreProperties.getProperty("storeFile"))
+                storePassword = releaseKeystoreProperties.getProperty("storePassword")
+                keyAlias = releaseKeystoreProperties.getProperty("keyAlias")
+                keyPassword = releaseKeystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseKeystoreProperties.getProperty("storeFile") != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
